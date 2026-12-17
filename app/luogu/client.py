@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any, Optional
 
@@ -149,11 +150,50 @@ class LuoguClient:
         return self._unwrap(await self._get(f"/team/{team_id}", lentille=True))
 
     async def get_team_members(self, team_id: int) -> list:
-        data = self._unwrap(await self._get(f"/team/{team_id}/member", lentille=True))
-        members = data.get("members") or data.get("result") or []
-        if isinstance(members, dict):
-            members = members.get("result") or []
-        return members
+        """拉取团队全部成员。
+
+        洛谷团队成员接口每页最多返回 perPage（100）人，只取第一页会漏掉
+        第 101 人以后的成员；这里按返回里的 count / perPage 自动翻页，
+        并按 uid 去重。无分页信息的旧格式响应仍按单页处理。
+        """
+        all_members: list = []
+        page = 1
+        max_pages = 50  # 安全上限，避免异常响应导致死循环
+        while page <= max_pages:
+            data = self._unwrap(
+                await self._get(
+                    f"/team/{team_id}/member", lentille=True, params={"page": page}
+                )
+            )
+            members = data.get("members") or data.get("result") or []
+            total: int | None = None
+            per_page = 100
+            if isinstance(members, dict):
+                total = members.get("count")
+                per_page = members.get("perPage") or 100
+                members = members.get("result") or []
+            if not isinstance(members, list) or not members:
+                break
+            all_members.extend(members)
+            if isinstance(total, int):
+                if len(all_members) >= total or len(members) < per_page:
+                    break
+            else:
+                # 没有分页信息：只有明确返回 list 的旧格式才单页结束
+                break
+            page += 1
+            await asyncio.sleep(0.2)
+
+        seen: set = set()
+        result: list = []
+        for m in all_members:
+            user = m.get("user") or m
+            uid = user.get("uid")
+            if uid in seen:
+                continue
+            seen.add(uid)
+            result.append(m)
+        return result
 
     @staticmethod
     def member_remark(member: dict) -> str:
