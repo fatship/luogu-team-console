@@ -1,0 +1,96 @@
+from sqlalchemy import inspect, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from .config import DATABASE_URL
+
+engine = create_async_engine(DATABASE_URL, echo=False, future=True)
+# autoflush=False：批量导入提交记录时，避免中途的 select 把尚未构造完成的
+# 对象提前 flush 导致 IntegrityError。需要落库的地方均显式 commit/flush。
+async_session = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+
+
+def _ensure_column(conn, table: str, column: str, ddl: str) -> None:
+    """幂等迁移：若表中缺少某列则添加（兼容已有数据库）。"""
+    inspector = inspect(conn)
+    cols = {c["name"] for c in inspector.get_columns(table)}
+    if column not in cols:
+        conn.execute(text(ddl))
+
+
+def _migrate_grade_class(conn) -> None:
+    """把旧 students.class_name 中的混合文本拆成 grade + class_name。
+
+    幂等：拆分后 class_name 只剩纯班级，再次执行时 grade 识别不到会跳过。
+    """
+    from .services.grade import UNKNOWN, split_grade_class
+
+    rows = conn.execute(text("SELECT id, class_name FROM students")).fetchall()
+    for row in rows:
+        raw = row[1] or ""
+        grade, cls = split_grade_class(raw)
+        if grade == UNKNOWN:
+            continue
+        conn.execute(
+            text(
+                "UPDATE students SET grade = :grade, class_name = :class_name "
+                "WHERE id = :id"
+            ),
+            {"grade": grade, "class_name": cls, "id": row[0]},
+        )
+
+
+def _ensure_default_admin(conn) -> None:
+    """首次启动时创建默认管理员（账号密码见 ADMIN_USERNAME / ADMIN_PASSWORD）。"""
+    from .services.auth import ensure_default_admin
+
+    ensure_default_admin(conn)
+
+
+async def init_db() -> None:
+    """创建所有数据表（幂等）+ 补齐新增列 + 迁移旧数据。"""
+    from . import models  # noqa: F401 确保模型已注册
+
+    async with engine.begin() as conn:
+        await conn.run_sync(models.Base.metadata.create_all)
+        # v0.2 迁移：退队名单字段（老库无此列）
+        await conn.run_sync(
+            lambda c: _ensure_column(
+                c, "members", "left_team",
+                "ALTER TABLE members ADD COLUMN left_team BOOLEAN NOT NULL DEFAULT 0",
+            )
+        )
+        await conn.run_sync(
+            lambda c: _ensure_column(
+                c, "students", "left_team",
+                "ALTER TABLE students ADD COLUMN left_team BOOLEAN NOT NULL DEFAULT 0",
+            )
+        )
+        # v0.3 迁移：年级 / 班级拆分 + 毕业状态
+        await conn.run_sync(
+            lambda c: _ensure_column(
+                c, "members", "graduated",
+                "ALTER TABLE members ADD COLUMN graduated BOOLEAN NOT NULL DEFAULT 0",
+            )
+        )
+        await conn.run_sync(
+            lambda c: _ensure_column(
+                c, "students", "graduated",
+                "ALTER TABLE students ADD COLUMN graduated BOOLEAN NOT NULL DEFAULT 0",
+            )
+        )
+        await conn.run_sync(
+            lambda c: _ensure_column(
+                c, "students", "grade",
+                "ALTER TABLE students ADD COLUMN grade VARCHAR(50) NOT NULL DEFAULT '待确定'",
+            )
+        )
+        await conn.run_sync(
+            lambda c: _ensure_column(
+                c, "teams", "last_upgrade_at",
+                "ALTER TABLE teams ADD COLUMN last_upgrade_at DATETIME",
+            )
+        )
+        # 默认管理员账号（仅首次创建，之后不再覆盖改过的密码）
+        await conn.run_sync(_ensure_default_admin)
+        # 旧库里 class_name 存的是"五年级7班"这类混合文本，拆分回写
+        await conn.run_sync(_migrate_grade_class)

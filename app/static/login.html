@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>登录 · 洛谷多团队管理控制台</title>
+  <link rel="stylesheet" href="/assets/styles.css?v=15" />
+</head>
+<body class="login-body">
+  <main class="login-shell">
+    <!-- 左侧品牌区 -->
+    <section class="login-aside">
+      <div class="login-orb login-orb-a"></div>
+      <div class="login-orb login-orb-b"></div>
+      <div class="login-grid-lines"></div>
+      <div class="login-aside-inner">
+        <div class="login-logo">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 3h10v2h3v3c0 2.2-1.3 4.1-3.2 5A5.1 5.1 0 0 1 13 15.9V19h3v2H8v-2h3v-3.1A5.1 5.1 0 0 1 7.2 13C5.3 12.1 4 10.2 4 8V5h3V3Zm0 4H6v1a3 3 0 0 0 2 2.8V7Zm10 0v3.8A3 3 0 0 0 18 8V7h-1Z" />
+          </svg>
+        </div>
+        <div class="login-eyebrow">LUOGU TEAM CONSOLE</div>
+        <h2>让每一份训练数据<br />都变成清晰的判断</h2>
+        <p class="login-aside-desc">学生查看自己的练习画像与完成题目；管理员统筹多团队与兴趣组教学状态。</p>
+        <ul class="login-features">
+          <li>
+            <span class="feature-check"><svg viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2 1.4-1.4L9 13.4l7.8-7.8 1.4 1.4L9 16.2Z" /></svg></span>
+            跨团队学生档案与年级一键升级
+          </li>
+          <li>
+            <span class="feature-check"><svg viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2 1.4-1.4L9 13.4l7.8-7.8 1.4 1.4L9 16.2Z" /></svg></span>
+            题库提交与自主练习状态评估
+          </li>
+          <li>
+            <span class="feature-check"><svg viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2 1.4-1.4L9 13.4l7.8-7.8 1.4 1.4L9 16.2Z" /></svg></span>
+            月历式完成题目与难度分布
+          </li>
+        </ul>
+        <div class="login-aside-foot">信息学教练工作台 · v0.4</div>
+      </div>
+    </section>
+
+    <!-- 右侧登录表单 -->
+    <section class="login-main">
+      <div class="login-main-inner">
+        <div class="login-heading">
+          <div class="login-heading-mark">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 8.7 8 10 4.6-1.3 8-5 8-10V6l-8-4Zm-1 14-3.5-3.5 1.4-1.4L11 13.2l5.1-5.1 1.4 1.4L11 16Z" /></svg>
+          </div>
+          <h1 id="loginTitle">学生登录</h1>
+          <p id="loginSubtitle">使用洛谷用户名登录，初始密码同用户名</p>
+        </div>
+
+        <div class="login-tabs" role="tablist">
+          <button type="button" class="login-tab active" data-mode="student" id="tabStudent">学生登录</button>
+          <button type="button" class="login-tab" data-mode="admin" id="tabAdmin">管理员登录</button>
+        </div>
+
+        <!-- 学生登录 -->
+        <form id="studentForm" class="login-form" autocomplete="on">
+          <div class="login-field">
+            <label for="studentUsername">洛谷用户名</label>
+            <div class="login-input-wrap">
+              <svg class="login-input-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4.4 0-8 2.7-8 6v2h16v-2c0-3.3-3.6-6-8-6Z" /></svg>
+              <input id="studentUsername" name="username" autocomplete="username" placeholder="请输入洛谷用户名" required />
+            </div>
+          </div>
+          <div class="login-field">
+            <label for="studentPassword">密码</label>
+            <div class="login-input-wrap">
+              <svg class="login-input-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5Zm0 2a3 3 0 0 0-3 3v3h6V7a3 3 0 0 0-3-3Zm0 9a2 2 0 0 0-1 3.7V19h2v-2.3A2 2 0 0 0 12 13Z" /></svg>
+              <input id="studentPassword" name="password" type="password" autocomplete="current-password" placeholder="初始密码同洛谷用户名" required />
+              <button type="button" class="login-eye" data-toggle="studentPassword">显示</button>
+            </div>
+          </div>
+          <div id="studentError" class="login-error hidden" role="alert"></div>
+          <button type="submit" class="login-submit" id="studentBtn">
+            <span id="studentBtnText">进入学生中心</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13.2 5.6-1.4 1.4 5 5H4v2h12.8l-5 5 1.4 1.4 7.4-7.4-7.4-7.4Z" /></svg>
+          </button>
+        </form>
+
+        <!-- 管理员登录 -->
+        <form id="adminForm" class="login-form hidden" autocomplete="on">
+          <div class="login-field">
+            <label for="adminUsername">管理员账号</label>
+            <div class="login-input-wrap">
+              <svg class="login-input-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-4.4 0-8 2.7-8 6v2h16v-2c0-3.3-3.6-6-8-6Z" /></svg>
+              <input id="adminUsername" name="username" autocomplete="username" placeholder="管理员账号" required />
+            </div>
+          </div>
+          <div class="login-field">
+            <label for="adminPassword">密码</label>
+            <div class="login-input-wrap">
+              <svg class="login-input-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a5 5 0 0 1 5 5v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h1V7a5 5 0 0 1 5-5Zm0 2a3 3 0 0 0-3 3v3h6V7a3 3 0 0 0-3-3Zm0 9a2 2 0 0 0-1 3.7V19h2v-2.3A2 2 0 0 0 12 13Z" /></svg>
+              <input id="adminPassword" name="password" type="password" autocomplete="current-password" placeholder="管理员密码" required />
+              <button type="button" class="login-eye" data-toggle="adminPassword">显示</button>
+            </div>
+          </div>
+          <div id="adminError" class="login-error hidden" role="alert"></div>
+          <button type="submit" class="login-submit" id="adminBtn">
+            <span id="adminBtnText">登录控制台</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13.2 5.6-1.4 1.4 5 5H4v2h12.8l-5 5 1.4 1.4 7.4-7.4-7.4-7.4Z" /></svg>
+          </button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+    function safeNext(fallback) {
+      const next = new URLSearchParams(location.search).get("next") || fallback;
+      return next.startsWith("/") && !next.startsWith("//") ? next : fallback;
+    }
+
+    function setMode(mode) {
+      const admin = mode === "admin";
+      $("#tabAdmin").classList.toggle("active", admin);
+      $("#tabStudent").classList.toggle("active", !admin);
+      $("#adminForm").classList.toggle("hidden", !admin);
+      $("#studentForm").classList.toggle("hidden", admin);
+      $("#loginTitle").textContent = admin ? "管理员登录" : "学生登录";
+      $("#loginSubtitle").textContent = admin
+        ? "仅限具有管理员权限的账号登录"
+        : "使用洛谷用户名登录，初始密码同用户名";
+      (admin ? $("#adminUsername") : $("#studentUsername")).focus();
+    }
+
+    $$(".login-tab").forEach(tab => tab.addEventListener("click", () => setMode(tab.dataset.mode)));
+
+    $$("[data-toggle]").forEach(btn => btn.addEventListener("click", () => {
+      const input = document.getElementById(btn.dataset.toggle);
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      btn.textContent = show ? "隐藏" : "显示";
+    }));
+
+    async function submitLogin(formId, url, btnId, textId, errorId, extra) {
+      const btn = $(btnId);
+      const err = $(errorId);
+      err.classList.add("hidden");
+      btn.disabled = true;
+      btn.classList.add("loading");
+      $(textId).textContent = "正在登录…";
+      try {
+        const payload = Object.fromEntries(new FormData($(formId)).entries());
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          err.textContent = data.detail || data.message || "登录失败，请检查账号和密码";
+          err.classList.remove("hidden");
+          return;
+        }
+        location.href = data.needs_setup ? "/student/setup" : safeNext(extra);
+      } catch (e) {
+        err.textContent = "无法连接服务器，请稍后重试";
+        err.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove("loading");
+        $(textId).textContent = formId === "#studentForm" ? "进入学生中心" : "登录控制台";
+      }
+    }
+
+    $("#studentForm").addEventListener("submit", e => {
+      e.preventDefault();
+      submitLogin("#studentForm", "/api/student/login", "#studentBtn", "#studentBtnText", "#studentError", "/student");
+    });
+    $("#adminForm").addEventListener("submit", e => {
+      e.preventDefault();
+      submitLogin("#adminForm", "/api/auth/login", "#adminBtn", "#adminBtnText", "#adminError", "/");
+    });
+
+    const wantAdmin = location.pathname === "/admin/login" ||
+      new URLSearchParams(location.search).get("mode") === "admin";
+    setMode(wantAdmin ? "admin" : "student");
+  </script>
+</body>
+</html>

@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>信息学教练工作台 · 洛谷</title>
+  <link rel="stylesheet" href="/assets/styles.css?v=15" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">🏆 洛谷多团队管理控制台</div>
+    <div class="team-switcher">
+      <label>当前团队：</label>
+      <select id="teamSwitcher" onchange="switchTeam(this.value)"><option value="">加载中…</option></select>
+    </div>
+    <div class="team" id="teamName">加载中…</div>
+    <div class="status" id="credStatus"></div>
+    <div class="admin-area">
+      <span class="admin-badge">👤 <span id="adminName">…</span></span>
+      <button type="button" class="mini" id="changePwdBtn" onclick="openPwdModal()">修改密码</button>
+      <button type="button" class="mini" id="logoutBtn">退出</button>
+    </div>
+  </header>
+
+  <!-- 主导航 -->
+  <nav class="mainnav" id="mainnav">
+    <button class="nav-btn active" data-page="home">🏠 首页</button>
+    <button class="nav-btn" data-page="teams">🏛️ 团队管理</button>
+    <button class="nav-btn" data-page="groups">🎓 兴趣组（虚拟班级）</button>
+    <button class="nav-btn" data-page="members">👥 成员管理</button>
+    <button class="nav-btn" data-page="profile">🧠 成员算法画像</button>
+    <button class="nav-btn" data-page="stats">📊 做题时间统计</button>
+    <button class="nav-btn" data-page="ops">⚙️ 更新操作</button>
+    <div class="global-filter">
+      <label>活跃度：</label>
+      <select id="globalActive">
+        <option value="">全部学生</option>
+        <option value="14">近14天活跃</option>
+        <option value="30">近30天活跃</option>
+        <option value="180">近180天活跃</option>
+      </select>
+    </div>
+  </nav>
+
+  <main class="container">
+    <!-- ========== 团队管理 ========== -->
+    <section class="page hidden" id="page-teams">
+      <section class="panel">
+        <h2>我管理的团队 <span class="hint-inline" id="teamsSummary"></span>
+          <button class="mini" id="refreshTeams">刷新</button></h2>
+        <div class="hint">一个账号可控制多个洛谷团队。点击卡片的「进入」切换当前团队，其余栏目数据都会随之切换；也可在此添加新团队、同步成员。</div>
+        <div id="teamsGrid" class="team-grid"></div>
+      </section>
+      <section class="panel">
+        <h2>添加团队</h2>
+        <div class="form row-form">
+          <input id="newTeamId" placeholder="洛谷团队 ID，如 12345" />
+          <input id="newTeamName" placeholder="团队名称（可选）" />
+          <button id="addTeamBtn">添加团队</button>
+        </div>
+        <div class="hint">添加后到「更新操作」页点「同步团队成员」拉取该团队的成员与学生档案。也可以直接把团队 ID 写进 .env 的 LUOGU_TEAM_IDS。</div>
+      </section>
+    </section>
+
+    <!-- ========== 兴趣组（虚拟班级） ========== -->
+    <section class="page hidden" id="page-groups">
+      <section class="panel">
+        <h2>兴趣组 / 虚拟班级 <span class="hint-inline" id="groupsSummary"></span>
+          <button class="mini" id="refreshGroups">刷新</button>
+          <button id="showCreateGroup" class="primary">+ 新建兴趣组</button></h2>
+        <div class="hint">从任意团队中挑选学生组成虚拟班级，跨团队观察他们的学习状态。兴趣组是独立的教学视角，不影响真实团队数据。</div>
+        <div id="groupsGrid" class="team-grid"></div>
+      </section>
+
+      <section class="panel hidden" id="groupDashPanel">
+        <h2>虚拟班级学习状态 <button class="mini" id="closeGroupDash">收起</button></h2>
+        <div id="groupDash"></div>
+      </section>
+    </section>
+
+    <!-- ========== 首页 ========== -->
+    <section class="page active" id="page-home">
+      <section class="cards" id="overview"></section>
+      <section class="notice-grid" id="notices">
+        <div class="notice-card notice-warn">
+          <div class="notice-head">
+            <span class="notice-icon">🏷️</span><h3>待确认班级</h3>
+            <span class="badge" id="needClassBadge">0</span>
+          </div>
+          <div class="notice-body" id="needClassList"></div>
+        </div>
+        <div class="notice-card notice-danger">
+          <div class="notice-head">
+            <span class="notice-icon">⚠️</span><h3>低练习状态学生</h3>
+            <span class="badge" id="lowActiveBadge">0</span>
+          </div>
+          <div class="notice-body" id="lowActiveList"></div>
+          <div class="notice-foot hint">加入「退队名单」的学生将不再计入本团队任何统计。</div>
+        </div>
+      </section>
+      <section class="panel" id="retiredPanel">
+        <h2>🚫 退队名单 <span class="badge" id="retiredBadge">0</span>
+          <button class="mini" id="refreshRetired">刷新</button></h2>
+        <div class="hint">名单内的学生已从团队所有统计中排除（成员管理、画像、做题统计、兴趣组等）。需要恢复时点「移出名单」。</div>
+        <div id="retiredList" class="list" style="margin-top:10px"></div>
+      </section>
+      <section class="panel">
+        <h2>最近预警 <span class="badge" id="alertBadge">0</span>
+          <button class="mini" data-goto="ops">前往监控设置 →</button></h2>
+        <div id="alerts" class="list"></div>
+      </section>
+    </section>
+
+    <!-- ========== 社团成员管理 ========== -->
+    <section class="page hidden" id="page-members">
+      <section class="panel">
+        <h2>学生档案 <span class="hint-inline" id="studentSummary"></span>
+          <button class="mini" id="refreshStudents">刷新</button>
+          <button class="mini" id="syncRemarks">同步团队备注/姓名</button>
+          <button class="mini" onclick="openPwdModal()">修改管理员密码</button>
+          <button class="mini primary" id="openUpgrade">9月一键升级</button></h2>
+        <div class="filter-row">
+          <label>名单：</label>
+          <select id="studentScope">
+            <option value="active">在队学生</option>
+            <option value="retired">退队名单</option>
+          </select>
+          <label>年级：</label>
+          <select id="gradeFilter"><option value="">全部年级</option></select>
+          <label>班级：</label>
+          <select id="classFilter"><option value="">全部班级</option></select>
+          <label>完成题数：</label>
+          <select id="solvedWindow">
+            <option value="">累计</option>
+            <option value="30">近30天</option>
+            <option value="180">近180天</option>
+          </select>
+          <input id="solvedMin" type="number" min="0" placeholder="最少" style="flex:0 0 72px;min-width:72px" />
+          <span class="hint-inline">~</span>
+          <input id="solvedMax" type="number" min="0" placeholder="最多" style="flex:0 0 72px;min-width:72px" />
+          <label>搜索：</label>
+          <input id="studentSearch" placeholder="姓名 / 洛谷账号 / 备注" />
+          <label>最近活跃：</label>
+          <select id="activeFilter">
+            <option value="">全部</option>
+            <option value="7">7 天内</option>
+            <option value="14">14 天内（积极）</option>
+            <option value="30">30 天内</option>
+            <option value="90">90 天以上未提交</option>
+          </select>
+          <span class="hint-inline" id="filterCount"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="student-table">
+            <thead><tr>
+              <th>姓名</th><th>年级</th><th>班级</th><th>洛谷账号</th><th>团队备注</th>
+              <th id="solvedHeader">已解题</th><th>本月已解题</th><th>最近提交</th>
+              <th id="activeHeader" class="sortable" title="点击按最近活跃排序">最近活跃</th>
+              <th>操作</th>
+            </tr></thead>
+            <tbody id="studentsBody"></tbody>
+          </table>
+        </div>
+        <div class="hint">姓名/年级/班级从洛谷团队备注解析；识别不到的字段标为「待确定」，点「编辑」修正后同步不再覆盖。「完成题数」可按累计 / 近30天 / 近180天筛选（AC 或满分，按题目去重）；「本月已解题」按北京时间自然月统计（与兴趣组口径一致），学生列表默认按本月解题数从多到少排列；「最近活跃」指最近一次洛谷官方题库提交（排除 U/T 私有题库与比赛提交），并按积极 / 待提升 / 消极练习 / 无自主练习四档着色，点表头可切换排序，顶部「最近活跃」可按天数筛选；「同步团队备注/姓名」从洛谷拉取最新备注并智能重解析姓名（手动修正过的姓名不覆盖；已确认的年级、班级不覆盖，只有「待确定」字段会用备注补全）；每行「更新提交」只更新该学生的近期提交记录；「重置密码」会把学生密码恢复为洛谷用户名，并强制其下次登录修改密码、确认班级。「名单」切到退队名单后可将学生恢复计入统计（该视图仅按累计题数筛选）。9 月可一键升级：一年级→…→六年级→初一→…→高三→毕业（毕业及退队学生不计入统计）。</div>
+      </section>
+      <section class="panel">
+        <h2>洛谷团队成员 <button class="mini" id="refreshMembers">刷新</button></h2>
+        <div id="members" class="list"></div>
+      </section>
+    </section>
+
+    <!-- ========== 成员算法画像 ========== -->
+    <section class="page hidden" id="page-profile">
+      <section class="panel">
+        <h2>成员算法画像</h2>
+        <div class="filter-row">
+          <label>选择学生：</label>
+          <select id="profileStudent"><option value="">加载中…</option></select>
+          <span class="hint-inline" id="profileMeta"></span>
+        </div>
+        <div id="profileView" class="profile-view">
+          <div class="hint">请选择一位学生查看画像（首次会补全该生已做题目的算法标签，稍慢）。</div>
+        </div>
+      </section>
+      <section class="panel">
+        <h2>全班算法热度 <span class="hint-inline">按完成题目数统计</span></h2>
+        <div id="teamTagCloud" class="tag-cloud"></div>
+      </section>
+    </section>
+
+    <!-- ========== 做题时间统计 ========== -->
+    <section class="page hidden" id="page-stats">
+      <section class="panel">
+        <h2>做题时间统计</h2>
+        <div class="filter-row">
+          <label>时间范围：</label>
+          <select id="statsDays">
+            <option value="30">最近 30 天</option>
+            <option value="90" selected>最近 90 天</option>
+            <option value="180">最近 180 天</option>
+            <option value="365">最近一年</option>
+          </select>
+          <label>班级：</label>
+          <select id="statsClass"><option value="">全部班级</option></select>
+          <button id="refreshStats">刷新统计</button>
+        </div>
+        <div class="stat-summary" id="statsSummary"></div>
+      </section>
+      <section class="panel">
+        <h2>每日提交趋势 <span class="hint-inline">提交量 / 完成量</span></h2>
+        <div id="chartDaily" class="chart-box"></div>
+      </section>
+      <div class="grid-2">
+        <section class="panel">
+          <h2>星期分布</h2>
+          <div id="chartWeekday" class="chart-box"></div>
+        </section>
+        <section class="panel">
+          <h2>时段分布（24小时）</h2>
+          <div id="chartHourly" class="chart-box"></div>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>成员提交排行</h2>
+        <div class="table-wrap">
+          <table class="student-table">
+            <thead><tr><th>#</th><th>姓名</th><th>班级</th><th>提交数</th><th>完成数</th></tr></thead>
+            <tbody id="statsRanking"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- ========== 更新操作 ========== -->
+    <section class="page hidden" id="page-ops">
+      <section class="panel">
+        <h2>数据同步</h2>
+        <div class="sync-scope">
+          <div class="scope-row">
+            <label>同步范围：</label>
+            <select id="syncActive">
+              <option value="">全部学生</option>
+              <option value="14">近14天活跃</option>
+              <option value="30">近30天活跃</option>
+              <option value="180">近180天活跃</option>
+            </select>
+            <label class="scope-or">或指定学生：</label>
+            <select id="syncStudent">
+              <option value="">— 不指定（按上面的范围）—</option>
+            </select>
+          </div>
+          <div class="hint" id="syncScopeHint">正在计算同步范围…</div>
+        </div>
+        <div class="btn-row">
+          <button data-sync="members">同步团队成员</button>
+          <button data-sync="students">同步学生档案</button>
+          <button data-sync="submissions" class="primary">🔄 同步练习状态</button>
+          <button data-sync="snapshots">生成成绩快照</button>
+          <button data-sync="evaluate">运行状态监控</button>
+        </div>
+        <div class="hint" id="syncHint">「同步练习状态」按上面的范围拉取学生洛谷题库近期提交，生成难度与算法统计。</div>
+      </section>
+
+      <div class="grid-2">
+        <section class="panel">
+          <h2>作业 / 训练</h2>
+          <div id="assignments" class="list"></div>
+          <div class="form">
+            <input id="aTitle" placeholder="作业标题" />
+            <textarea id="aDesc" placeholder="描述（可选）"></textarea>
+            <input id="aPids" placeholder="题目列表，逗号分隔，如 P1000,P1001" />
+            <button id="createAssignment">创建作业（并建洛谷题单）</button>
+          </div>
+        </section>
+        <section class="panel">
+          <h2>比赛</h2>
+          <div id="contests" class="list"></div>
+          <div class="form">
+            <input id="cName" placeholder="比赛名称" />
+            <input id="cStart" type="datetime-local" />
+            <input id="cEnd" type="datetime-local" />
+            <input id="cPids" placeholder="题目列表，逗号分隔" />
+            <button id="createContest">创建比赛（并建洛谷比赛）</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <h2>自建题目</h2>
+        <div class="form">
+          <input id="pTitle" placeholder="题目标题" />
+          <textarea id="pDesc" placeholder="题目背景/描述"></textarea>
+          <div class="row">
+            <input id="pIn" placeholder="输入格式说明" />
+            <input id="pOut" placeholder="输出格式说明" />
+          </div>
+          <div class="row">
+            <input id="pExIn" placeholder="样例输入" />
+            <input id="pExOut" placeholder="样例输出" />
+          </div>
+          <button id="createProblem">在洛谷创建题目</button>
+          <div class="hint">也可先搜索题目：</div>
+          <div class="row">
+            <input id="pSearch" placeholder="关键词，如 模板" />
+            <button id="searchProblem">搜索</button>
+          </div>
+          <div id="searchResult" class="list"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>监控规则 <button class="mini" id="refreshRules">刷新</button></h2>
+        <div id="rules" class="list"></div>
+        <div class="form">
+          <input id="ruleName" placeholder="规则名称" />
+          <select id="ruleKind">
+            <option value="no_submit_days">连续N天无提交</option>
+            <option value="score_below">作业总分低于阈值</option>
+            <option value="unsolved_assignments">N个作业未解题</option>
+          </select>
+          <input id="ruleThreshold" type="number" placeholder="阈值" value="7" />
+          <button id="addRule">添加规则</button>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <!-- 编辑学生弹窗 -->
+  <div id="editModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>编辑学生档案</h3>
+      <input type="hidden" id="editId" />
+      <label>姓名</label><input id="editName" placeholder="学生姓名" />
+      <label>年级</label>
+      <select id="editGrade">
+        <option value="待确定">待确定</option>
+        <option>一年级</option><option>二年级</option><option>三年级</option>
+        <option>四年级</option><option>五年级</option><option>六年级</option>
+        <option>初一</option><option>初二</option><option>初三</option>
+        <option>高一</option><option>高二</option><option>高三</option>
+        <option>毕业</option>
+      </select>
+      <label>班级</label>
+      <select id="editClass">
+        <option value="待确定">待确定</option>
+        <option>1班</option><option>2班</option><option>3班</option><option>4班</option><option>5班</option>
+        <option>6班</option><option>7班</option><option>8班</option><option>9班</option><option>10班</option>
+        <option>11班</option><option>12班</option><option>13班</option><option>14班</option><option>15班</option>
+        <option>16班</option><option>17班</option><option>18班</option><option>19班</option><option>20班</option>
+        <option>英才班</option><option>创新班</option>
+      </select>
+      <label>教练备注</label><textarea id="editNotes" placeholder="补充说明（可选）"></textarea>
+      <div class="modal-actions">
+        <button id="cancelEdit" class="mini">取消</button>
+        <button id="saveEdit">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 一键升级预览弹窗 -->
+  <div id="upgradeModal" class="modal hidden">
+    <div class="modal-card wide">
+      <h3>9 月一键升级预览</h3>
+      <div id="upgradeSummary" class="hint">加载中…</div>
+      <div class="table-wrap upgrade-table-wrap">
+        <table class="student-table">
+          <thead><tr><th>姓名</th><th>当前年级</th><th>班级</th><th>升级后</th></tr></thead>
+          <tbody id="upgradePlans"></tbody>
+        </table>
+      </div>
+      <div class="hint">高三学生升级后标记为「毕业」，与退队学生一样不再进入任何统计。升级结果不会被后续同步覆盖。</div>
+      <div class="modal-actions">
+        <button id="cancelUpgrade" class="mini">取消</button>
+        <button id="confirmUpgrade" class="primary">确认升级</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建/编辑兴趣组弹窗 -->
+  <div id="groupModal" class="modal hidden">
+    <div class="modal-card wide">
+      <h3 id="groupModalTitle">新建兴趣组</h3>
+      <input type="hidden" id="groupId" />
+      <div class="row">
+        <div style="flex:2"><label>名称</label><input id="groupName" placeholder="如：算法提高组" /></div>
+        <div style="flex:1"><label>颜色</label><input id="groupColor" type="color" value="#8b5cf6" /></div>
+      </div>
+      <label>描述</label><input id="groupDesc" placeholder="可选" />
+      <label>挑选学生 <span class="hint-inline" id="groupPickCount"></span></label>
+      <div class="pick-toolbar">
+        <input id="studentPickerSearch" placeholder="搜索姓名 / 洛谷账号" />
+        <select id="studentPickerTeam"><option value="">全部团队</option></select>
+        <button class="mini" type="button" onclick="selectAllVisible()">全选可见</button>
+        <button class="mini" type="button" onclick="clearSelection()">清空</button>
+      </div>
+      <div id="studentPicker" class="student-picker"></div>
+      <div class="modal-actions">
+        <button id="cancelGroup" class="mini">取消</button>
+        <button id="saveGroup" class="primary">保存兴趣组</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 修改管理员密码弹窗 -->
+  <div id="pwdModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>修改管理员密码</h3>
+      <label>当前密码</label>
+      <input id="oldPwd" type="password" autocomplete="current-password" placeholder="请输入当前密码" />
+      <label>新密码</label>
+      <input id="newPwd" type="password" autocomplete="new-password" placeholder="至少 6 位" />
+      <label>确认新密码</label>
+      <input id="confirmPwd" type="password" autocomplete="new-password" placeholder="再次输入新密码" />
+      <div class="hint">修改成功后，其他设备上的登录会话会立即失效，需要使用新密码重新登录。</div>
+      <div class="modal-actions">
+        <button type="button" id="cancelPwd" class="mini">取消</button>
+        <button type="button" id="savePwd" class="primary">确认修改</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/assets/app.js?v=15"></script>
+</body>
+</html>

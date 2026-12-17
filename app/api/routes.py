@@ -1,0 +1,1625 @@
+"""REST API 路由。"""
+
+from __future__ import annotations
+
+from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..config import DEFAULT_TEAM_ID, LUOGU_TEAM_IDS
+from ..db import async_session
+from ..luogu.client import LuoguClient, LuoguAuthError
+from ..models import (
+    Alert,
+    Assignment,
+    AssignmentProblem,
+    Contest,
+    ContestParticipant,
+    InterestGroup,
+    InterestGroupMember,
+    Member,
+    MonitorRule,
+    Problem,
+    Student,
+    StudentAccount,
+    Submission,
+    Team,
+)
+from ..schemas import (
+    AddProblemsIn,
+    AlertOut,
+    AssignmentOut,
+    ContestOut,
+    CreateAssignmentIn,
+    CreateContestIn,
+    CreateGroupIn,
+    CreateProblemIn,
+    ContestSyncIn,
+    CreateRuleIn,
+    CreateTeamIn,
+    GroupMemberOut,
+    InterestGroupOut,
+    MemberOut,
+    MessageOut,
+    ProblemOut,
+    RetireIn,
+    SearchProblemIn,
+    StudentOut,
+    SubmissionOut,
+    TeamOut,
+    TeamOutWithCount,
+    UpdateGroupIn,
+    UpdateStudentIn,
+    UpgradeIn,
+)
+from ..services import (
+    auth as auth_service,
+    grade as grade_service,
+    groups as group_service,
+    monitor,
+    profile as profile_service,
+    scoring as scoring_service,
+    students as student_service,
+    sync,
+)
+from ..services.clock import china_month_start_utc
+from ..services.status import evaluate_practice_status
+
+router = APIRouter(prefix="/api")
+
+# 当前请求的团队上下文：由中间件根据 ?team_id= 注入。
+# 这样所有既有接口无需改动函数签名即可按团队隔离数据。
+CURRENT_TEAM_ID: ContextVar[Optional[int]] = ContextVar(
+    "current_team_id", default=None
+)
+
+
+def _team_ctx() -> Optional[int]:
+    return CURRENT_TEAM_ID.get()
+
+
+async def get_session() -> AsyncSession:
+    async with async_session() as session:
+        yield session
+
+
+async def _client() -> LuoguClient:
+    client = LuoguClient()
+    if not client.client_id or not client.uid:
+        await client.close()
+        raise HTTPException(status_code=400, detail="未配置洛谷 Cookie，请在 .env 中填写 LUOGU_CLIENT_ID 与 LUOGU_UID")
+    return client
+
+
+async def _resolve_team_id(team_id: Optional[int] = None) -> int:
+    """优先级：显式参数 > 请求上下文(前端 ?team_id=) > 默认团队。"""
+    return team_id or _team_ctx() or DEFAULT_TEAM_ID
+
+
+async def _get_team(session: AsyncSession, team_id: Optional[int] = None) -> Team:
+    """按洛谷团队 ID 解析团队行；不存在时尝试从洛谷拉取创建。"""
+    tid = await _resolve_team_id(team_id)
+    team = await session.scalar(select(Team).where(Team.luogu_team_id == tid))
+    if team is None:
+        client = await _client()
+        try:
+            team = await sync.ensure_team(client, session, luogu_team_id=tid)
+        finally:
+            await client.close()
+    return team
+
+
+async def _resolve_problem(session: AsyncSession, pid: str) -> Problem:
+    problem = await session.scalar(select(Problem).where(Problem.pid == pid))
+    if problem is None:
+        problem = Problem(pid=pid, title=pid)
+        session.add(problem)
+        await session.flush()
+    return problem
+
+
+# ---------- 基础 ----------
+
+
+@router.get("/health")
+async def health() -> dict:
+    return {"ok": True, "service": "luogu-coach-workbench"}
+
+
+@router.get("/config")
+async def config(session: AsyncSession = Depends(get_session)) -> dict:
+    team = await _get_team(session)
+    from ..config import LUOGU_CLIENT_ID, LUOGU_UID
+
+    return {
+        "team_id": team.luogu_team_id,
+        "default_team_id": DEFAULT_TEAM_ID,
+        "team_ids": LUOGU_TEAM_IDS,
+        "has_credentials": bool(LUOGU_CLIENT_ID and LUOGU_UID),
+        "team": TeamOut.model_validate(team).model_dump() if team else None,
+    }
+
+
+# ---------- 同步 ----------
+
+
+@router.post("/sync/members", response_model=MessageOut)
+async def sync_members(session: AsyncSession = Depends(get_session)) -> MessageOut:
+    client = await _client()
+    try:
+        tid = await _resolve_team_id()
+        team = await sync.ensure_team(client, session, luogu_team_id=tid)
+        count = await sync.sync_members(client, session, team)
+        # 同步成员时顺带维护学生档案（从团队备注解析姓名/班级）
+        stud = await student_service.sync_students(client, session, team)
+        return MessageOut(
+            ok=True,
+            message=f"已同步 {count} 名成员，学生档案新建 {stud['created']} / 更新 {stud['updated']}",
+            data={"count": count, **stud},
+        )
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"同步失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.post("/sync/students", response_model=MessageOut)
+async def sync_students(session: AsyncSession = Depends(get_session)) -> MessageOut:
+    """仅根据洛谷团队备注重建/更新学生档案（不改提交数据）。"""
+    client = await _client()
+    try:
+        team = await _get_team(session)
+        stud = await student_service.sync_students(client, session, team)
+        return MessageOut(
+            ok=True,
+            message=(
+                f"学生档案：新建 {stud['created']}，更新 {stud['updated']}；"
+                f"备注变化 {stud['remarks']}，姓名更新 {stud['names']}"
+                "（手动修正过的档案不覆盖）"
+            ),
+            data=stud,
+        )
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"同步失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.post("/sync/submissions", response_model=MessageOut)
+async def sync_submissions(
+    uid: Optional[int] = None,
+    active_days: Optional[int] = None,
+    session: AsyncSession = Depends(get_session),
+) -> MessageOut:
+    """同步练习状态。uid 优先（单个学生）；否则按 active_days 活跃度筛选；都不传则全量。"""
+    client = await _client()
+    try:
+        team = await _get_team(session)
+        q = select(Member).where(Member.team_id == team.id, Member.left_team.is_(False), Member.graduated.is_(False))
+        if uid is not None:
+            q = q.where(Member.luogu_uid == uid)
+        members = (await session.scalars(q)).all()
+
+        # 活跃度过滤：uid 指定单个学生时忽略，只同步最近 active_days 天有提交的学生
+        if uid is None and active_days:
+            now = datetime.utcnow()
+            kept = []
+            for m in members:
+                last = m.last_submit_at
+                if last is None:
+                    continue
+                cmp = last.replace(tzinfo=None) if last.tzinfo else last
+                if (now - cmp).days <= active_days:
+                    kept.append(m)
+            members = kept
+
+        import asyncio
+
+        total = 0
+        succeeded = 0
+        failed: list[str] = []
+        for i, m in enumerate(members):
+            if i:  # 请求之间留 0.3s 间隔，降低触发洛谷限流的概率
+                await asyncio.sleep(0.3)
+            try:
+                total += await sync.sync_member_submissions(client, session, m)
+                succeeded += 1
+            except Exception:  # noqa: BLE001 - 单个学生失败不中断整批
+                failed.append(m.luogu_name or str(m.luogu_uid))
+        # 标签补全改为按学生画像时按需进行（避免全量补全耗时过久）
+        if uid is not None:
+            scope = f"学生 {members[0].luogu_name}" if members else "该学生"
+        elif active_days:
+            scope = f"近{active_days}天活跃学生"
+        else:
+            scope = "全部学生"
+        msg = f"已同步{scope}{succeeded}/{len(members)} 人，共 {total} 条近期提交。"
+        if failed:
+            msg += f" 失败 {len(failed)} 人（{', '.join(failed[:5])}）"
+        return MessageOut(
+            ok=True,
+            message=msg,
+            data={"count": total, "members": len(members), "succeeded": succeeded, "failed": failed},
+        )
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"同步失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.post("/sync/contest", response_model=MessageOut)
+async def sync_contest(
+    contest_id: int, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    client = await _client()
+    try:
+        team = await _get_team(session)
+        contest = await sync.sync_contest(client, session, team, contest_id)
+        return MessageOut(
+            ok=True,
+            message=f"已同步比赛《{contest.name}》",
+            data={"contest_id": contest.id},
+        )
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"同步失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.post("/sync/snapshots", response_model=MessageOut)
+async def make_snapshots(session: AsyncSession = Depends(get_session)) -> MessageOut:
+    try:
+        team = await _get_team(session)
+        count = await sync.take_snapshots(session, team)
+        return MessageOut(ok=True, message=f"已生成 {count} 条成绩快照", data={"count": count})
+    except Exception as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"生成失败：{e}")
+
+
+@router.post("/monitor/evaluate", response_model=MessageOut)
+async def evaluate(session: AsyncSession = Depends(get_session)) -> MessageOut:
+    try:
+        team = await _get_team(session)
+        count = await monitor.evaluate_rules(session, team)
+        return MessageOut(ok=True, message=f"生成 {count} 条预警", data={"count": count})
+    except Exception as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"评估失败：{e}")
+
+
+# ---------- 查询 ----------
+
+
+@router.get("/students", response_model=list[StudentOut])
+async def list_students(session: AsyncSession = Depends(get_session)) -> list:
+    """学生档案列表，按班级、姓名排序，附带最近提交时间与解题数。"""
+    team = await _get_team(session)
+    rows = (
+        await session.scalars(
+            select(Student).where(Student.team_id == team.id, Student.left_team.is_(False), Student.graduated.is_(False))
+        )
+    ).all()
+
+    member_ids = [s.member_id for s in rows]
+    last_submit: dict[int, object] = {}
+    last_active: dict[int, object] = {}
+    solved: dict[int, int] = {}
+    solved_windows: dict[int, dict[int, int]] = {30: {}, 180: {}}
+    month_solved: dict[int, int] = {}
+    if member_ids:
+        from sqlalchemy import func
+
+        ls = await session.execute(
+            select(Member.id, func.max(Submission.submit_time))
+            .join(Submission, Submission.member_id == Member.id)
+            .where(Member.id.in_(member_ids))
+            .group_by(Member.id)
+        )
+        last_submit = {r[0]: r[1] for r in ls.all()}
+
+        # 最近一次「洛谷官方题库提交」：排除 U/T 私有题库与比赛提交
+        la = await session.execute(
+            select(Member.id, func.max(Submission.submit_time))
+            .join(Submission, Submission.member_id == Member.id)
+            .where(
+                Member.id.in_(member_ids),
+                Submission.pid != "",
+                ~Submission.pid.startswith("U"),
+                ~Submission.pid.startswith("T"),
+                Submission.is_contest.is_(False),
+                Submission.contest_id.is_(None),
+            )
+            .group_by(Member.id)
+        )
+        for r in la.all():
+            last = r[1]
+            if last:
+                last_active[r[0]] = last.replace(tzinfo=None) if last.tzinfo else last
+
+        sc = await session.execute(
+            select(Submission.member_id, func.count())
+            .where(
+                Submission.member_id.in_(member_ids),
+                Submission.score >= 100,
+            )
+            .group_by(Submission.member_id)
+        )
+        solved = {r[0]: r[1] for r in sc.all()}
+
+        # 本月（北京时间自然月）完成题目数，口径与兴趣组学习概览一致
+        month_start = china_month_start_utc()
+        ms = await session.execute(
+            select(
+                Submission.member_id,
+                func.count(func.distinct(Submission.pid)),
+            )
+            .where(
+                Submission.member_id.in_(member_ids),
+                Submission.submit_time >= month_start,
+                Submission.pid != "",
+                (Submission.score >= 100) | (Submission.status == 12),
+            )
+            .group_by(Submission.member_id)
+        )
+        month_solved = {r[0]: int(r[1]) for r in ms.all()}
+
+        # 近 30 / 180 天完成题目数：去重 pid，AC 或满分（与画像口径一致）
+        now = datetime.utcnow()
+        for days in (30, 180):
+            win = await session.execute(
+                select(
+                    Submission.member_id,
+                    func.count(func.distinct(Submission.pid)),
+                )
+                .where(
+                    Submission.member_id.in_(member_ids),
+                    Submission.submit_time >= now - timedelta(days=days),
+                    Submission.pid != "",
+                    (Submission.score >= 100) | (Submission.status == 12),
+                )
+                .group_by(Submission.member_id)
+            )
+            solved_windows[days] = {r[0]: int(r[1]) for r in win.all()}
+
+    result = []
+    now = datetime.utcnow()
+    # 成员管理页按「本月已解题」从多到少呈现，同数再按班级/姓名排
+    ordered = sorted(
+        rows,
+        key=lambda x: (-month_solved.get(x.member_id, 0), x.class_name, x.name),
+    )
+    for s in ordered:
+        out = StudentOut.model_validate(s)
+        out.last_submit_at = last_submit.get(s.member_id)
+        active = last_active.get(s.member_id)
+        out.last_active_at = active
+        if active:
+            out.active_days = max(0, (now - active).days)
+        ps = evaluate_practice_status(active, now)
+        out.practice_status = ps["status"]
+        out.practice_label = ps["label"]
+        out.solved_count = solved.get(s.member_id, 0)
+        out.solved_30d = solved_windows[30].get(s.member_id, 0)
+        out.solved_180d = solved_windows[180].get(s.member_id, 0)
+        out.solved_month = month_solved.get(s.member_id, 0)
+        result.append(out)
+    return result
+
+
+@router.post("/students/{student_id}/reset-password", response_model=MessageOut)
+async def reset_student_password(
+    student_id: int, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    """管理员重置学生密码为洛谷用户名，并强制下次登录修改密码 + 确认班级。"""
+    team = await _get_team(session)
+    student = await session.scalar(
+        select(Student).where(Student.id == student_id, Student.team_id == team.id)
+    )
+    if student is None:
+        raise HTTPException(status_code=404, detail="学生不存在")
+    if not student.luogu_name:
+        raise HTTPException(status_code=400, detail="该学生没有洛谷用户名，无法重置")
+
+    account = await session.scalar(
+        select(StudentAccount).where(StudentAccount.student_id == student_id)
+    )
+    if account is None:
+        from sqlalchemy.exc import IntegrityError
+
+        password_hash, salt = auth_service.hash_password(student.luogu_name)
+        account = StudentAccount(
+            student_id=student_id,
+            username=student.luogu_name,
+            password_hash=password_hash,
+            salt=salt,
+            must_change_password=True,
+            profile_completed=False,
+        )
+        session.add(account)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(status_code=400, detail="该洛谷用户名已有账号，请先处理重名")
+
+    password_hash, salt = auth_service.hash_password(student.luogu_name)
+    account.password_hash = password_hash
+    account.salt = salt
+    account.must_change_password = True
+    account.profile_completed = False
+    account.password_changed_at = datetime.utcnow()
+    await session.commit()
+    await auth_service.delete_student_sessions(session, account.id)
+    return MessageOut(
+        ok=True,
+        message=(
+            f"已重置 {student.luogu_name} 的密码为洛谷用户名；"
+            "该学生下次登录需强制修改密码并确认班级"
+        ),
+    )
+
+
+@router.get("/students/classes", response_model=list[dict])
+async def list_classes(session: AsyncSession = Depends(get_session)) -> list:
+    """按班级分组统计学生数量。"""
+    from sqlalchemy import func
+
+    team = await _get_team(session)
+    rows = await session.execute(
+        select(Student.class_name, func.count())
+        .where(Student.team_id == team.id, Student.left_team.is_(False), Student.graduated.is_(False))
+        .group_by(Student.class_name)
+        .order_by(Student.class_name)
+    )
+    return [{"class_name": r[0], "count": r[1]} for r in rows.all()]
+
+
+@router.get("/students/profiles", response_model=dict)
+async def student_profiles(session: AsyncSession = Depends(get_session)) -> dict:
+    """全部学生的练习画像（难度分布/算法标签/擅长算法），key 为 uid。"""
+    team = await _get_team(session)
+    profiles = await profile_service.build_team_profiles(session, team)
+    # 用 luogu_uid 作 key，便于前端按学生 ID 关联
+    by_uid = {}
+    for member_id, prof in profiles.items():
+        member = await session.get(Member, member_id)
+        if member:
+            by_uid[str(member.luogu_uid)] = prof
+    total_tags: dict[str, int] = {}
+    for prof in profiles.values():
+        for tag, c in prof["tags"].items():
+            total_tags[tag] = total_tags.get(tag, 0) + c
+    return {
+        "profiles": by_uid,
+        "tag_summary": dict(sorted(total_tags.items(), key=lambda x: -x[1])),
+    }
+
+
+@router.get("/students/{uid}/profile", response_model=dict)
+async def student_profile(uid: int, session: AsyncSession = Depends(get_session)) -> dict:
+    """单个学生的练习画像。缺失的题目标签会按需补全（首次稍慢，之后走缓存）。"""
+    team = await _get_team(session)
+    member = await session.scalar(
+        select(Member).where(
+            Member.team_id == team.id,
+            Member.luogu_uid == uid,
+            Member.left_team.is_(False), Member.graduated.is_(False),
+        )
+    )
+    if not member:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    client = await _client()
+    try:
+        return await profile_service.build_profile(session, member, client)
+    finally:
+        await client.close()
+
+
+@router.get("/notices", response_model=dict)
+async def home_notices(
+    low_days: int = 7, min_solved: int = 3, session: AsyncSession = Depends(get_session)
+) -> dict:
+    """首页提示：待确认班级的新学生 + 低练习状态学生。"""
+    team = await _get_team(session)
+    return await profile_service.home_notices(session, team, low_days, min_solved)
+
+
+@router.get("/stats/activity", response_model=dict)
+async def activity_stats(
+    days: int = 90,
+    class_name: Optional[str] = None,
+    uid: Optional[int] = None,
+    active_days: Optional[int] = None,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """做题时间统计：每日趋势、星期/时段分布、成员排行。active_days 为全局活跃度过滤。"""
+    team = await _get_team(session)
+    return await profile_service.activity_stats(session, team, days, class_name, uid, active_days)
+
+
+@router.put("/students/{student_id}", response_model=MessageOut)
+async def update_student(
+    student_id: int,
+    body: UpdateStudentIn,
+    session: AsyncSession = Depends(get_session),
+) -> MessageOut:
+    """教练手动修正学生姓名/年级/班级/备注。修正后同步不再覆盖这些字段。"""
+    student = await session.get(Student, student_id)
+    if not student:
+        raise HTTPException(status_code=404, detail="学生档案不存在")
+    if body.name is not None:
+        student.name = body.name.strip()
+    if body.grade is not None:
+        grade = grade_service.normalize_grade(body.grade)
+        student.grade = grade
+        # 手动设为"毕业"或改回在读，同步维护毕业状态
+        graduated = grade_service.is_graduated(grade)
+        student.graduated = graduated
+        member = await session.get(Member, student.member_id)
+        if member:
+            member.graduated = graduated
+    if body.class_name is not None:
+        student.class_name = body.class_name.strip() or Student.UNKNOWN_CLASS
+    if body.notes is not None:
+        student.notes = body.notes
+    student.manual_edited = True
+    await session.commit()
+    return MessageOut(ok=True, message="学生档案已更新", data={"id": student_id})
+
+
+# ================================================================
+# 年级 / 班级与一键升级
+# ================================================================
+
+
+def _as_naive(dt: datetime | None) -> datetime | None:
+    """SQLite 读回的时间可能为 naive，也可能带时区，统一成 naive UTC。"""
+    if dt is None:
+        return None
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+
+
+def _upgrade_season_start(now: datetime | None = None) -> datetime:
+    """9 月升级季的起点：9 月至次年 8 月算同一季。"""
+    now = now or datetime.utcnow()
+    year = now.year if now.month >= 9 else now.year - 1
+    return datetime(year, 9, 1)
+
+
+def _already_upgraded(team: Team) -> bool:
+    last = _as_naive(team.last_upgrade_at)
+    return bool(last and last >= _upgrade_season_start())
+
+
+@router.get("/grades/upgrade-preview")
+async def upgrade_preview(session: AsyncSession = Depends(get_session)) -> dict:
+    """预览当前团队的一键升级结果（不写库）。"""
+    team = await _get_team(session)
+    rows = await session.execute(
+        select(Student, Member)
+        .join(Member, Student.member_id == Member.id)
+        .where(
+            Student.team_id == team.id,
+            Student.left_team.is_(False),
+            Student.graduated.is_(False),
+        )
+        .order_by(Student.grade, Student.class_name, Student.name)
+    )
+    plans = []
+    summary: dict[str, int] = {}
+    for stu, _ in rows.all():
+        next_grade = grade_service.upgrade_grade(stu.grade)
+        if not next_grade:
+            continue
+        plans.append({
+            "student_id": stu.id,
+            "name": stu.name or stu.luogu_name,
+            "luogu_uid": stu.luogu_uid,
+            "grade": stu.grade,
+            "class_name": stu.class_name,
+            "next_grade": next_grade,
+            "will_graduate": next_grade == grade_service.GRADUATED,
+        })
+        key = f"{stu.grade} → {next_grade}"
+        summary[key] = summary.get(key, 0) + 1
+    return {
+        "team_id": team.luogu_team_id,
+        "total": len(plans),
+        "graduating": sum(1 for p in plans if p["will_graduate"]),
+        "already_upgraded": _already_upgraded(team),
+        "last_upgrade_at": (
+            team.last_upgrade_at.isoformat() if team.last_upgrade_at else None
+        ),
+        "unchanged": True,
+        "summary": summary,
+        "plans": plans,
+    }
+
+
+@router.post("/grades/upgrade", response_model=MessageOut)
+async def upgrade_grades(
+    body: UpgradeIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    """一键升年级。高三 → 毕业（并从统计中排除）。需 confirm=True 才执行。"""
+    if not body.confirm:
+        return MessageOut(ok=False, message="请先确认升级预览，再执行升级")
+    team = await _get_team(session)
+    if _already_upgraded(team) and not body.force:
+        return MessageOut(
+            ok=False,
+            message="本升级季已执行过升级，为避免连升两级已阻止。如确需重升，请使用 force=true。",
+        )
+    q = (
+        select(Student, Member)
+        .join(Member, Student.member_id == Member.id)
+        .where(
+            Student.team_id == team.id,
+            Student.left_team.is_(False),
+            Student.graduated.is_(False),
+        )
+    )
+    if body.student_ids:
+        q = q.where(Student.id.in_(body.student_ids))
+    rows = (await session.execute(q)).all()
+
+    upgraded = 0
+    graduated = 0
+    summary: dict[str, int] = {}
+    for stu, member in rows:
+        next_grade = grade_service.upgrade_grade(stu.grade)
+        if not next_grade:
+            continue
+        key = f"{stu.grade} → {next_grade}"
+        summary[key] = summary.get(key, 0) + 1
+        stu.grade = next_grade
+        # 升级结果视为已确认档案，后续同步不再用旧备注覆盖年级/班级
+        stu.manual_edited = True
+        if next_grade == grade_service.GRADUATED:
+            stu.graduated = True
+            member.graduated = True
+            graduated += 1
+        else:
+            upgraded += 1
+    team.last_upgrade_at = datetime.utcnow()
+    await session.commit()
+    msg = f"已升级 {upgraded} 人"
+    if graduated:
+        msg += f"，{graduated} 人毕业并移出统计范围"
+    return MessageOut(
+        ok=True,
+        message=msg,
+        data={"upgraded": upgraded, "graduated": graduated, "summary": summary},
+    )
+
+
+@router.get("/members", response_model=list[MemberOut])
+async def list_members(session: AsyncSession = Depends(get_session)) -> list:
+    team = await _get_team(session)
+    members = (
+        await session.scalars(
+            select(Member).where(Member.team_id == team.id, Member.left_team.is_(False), Member.graduated.is_(False))
+        )
+    ).all()
+    return [MemberOut.model_validate(m) for m in members]
+
+
+@router.get("/members/{uid}/submissions", response_model=list[SubmissionOut])
+async def member_submissions(
+    uid: int, limit: int = 50, session: AsyncSession = Depends(get_session)
+) -> list:
+    team = await _get_team(session)
+    member = await session.scalar(
+        select(Member).where(
+            Member.team_id == team.id,
+            Member.luogu_uid == uid,
+            Member.left_team.is_(False), Member.graduated.is_(False),
+        )
+    )
+    if not member:
+        raise HTTPException(status_code=404, detail="成员不存在")
+    subs = (
+        await session.scalars(
+            select(Submission)
+            .where(Submission.member_id == member.id)
+            .order_by(Submission.submit_time.desc())
+            .limit(limit)
+        )
+    ).all()
+    return [SubmissionOut.model_validate(s) for s in subs]
+
+
+@router.get("/assignments", response_model=list[AssignmentOut])
+async def list_assignments(session: AsyncSession = Depends(get_session)) -> list:
+    team = await _get_team(session)
+    rows = (
+        await session.scalars(select(Assignment).where(Assignment.team_id == team.id))
+    ).all()
+    return [AssignmentOut.model_validate(a) for a in rows]
+
+
+@router.get("/contests", response_model=list[ContestOut])
+async def list_contests(session: AsyncSession = Depends(get_session)) -> list:
+    team = await _get_team(session)
+    rows = (
+        await session.scalars(select(Contest).where(Contest.team_id == team.id))
+    ).all()
+    return [ContestOut.model_validate(c) for c in rows]
+
+
+@router.get("/monitor/alerts", response_model=list[AlertOut])
+async def list_alerts(
+    only_unresolved: bool = True, session: AsyncSession = Depends(get_session)
+) -> list:
+    team = await _get_team(session)
+    members = (
+        await session.scalars(
+            select(Member).where(Member.team_id == team.id, Member.left_team.is_(False), Member.graduated.is_(False))
+        )
+    ).all()
+    member_ids = [m.id for m in members]
+    stmt = select(Alert).where(Alert.member_id.in_(member_ids))
+    if only_unresolved:
+        stmt = stmt.where(Alert.resolved.is_(False))
+    stmt = stmt.order_by(Alert.created_at.desc())
+    rows = (await session.scalars(stmt)).all()
+    return [AlertOut.model_validate(a) for a in rows]
+
+
+@router.get("/dashboard")
+async def dashboard(session: AsyncSession = Depends(get_session)) -> dict:
+    team = await _get_team(session)
+    members = (
+        await session.scalars(
+            select(Member).where(Member.team_id == team.id, Member.left_team.is_(False), Member.graduated.is_(False))
+        )
+    ).all()
+    alerts = (
+        await session.scalars(
+            select(Alert).where(
+                Alert.member_id.in_([m.id for m in members]), Alert.resolved.is_(False)
+            )
+        )
+    ).all()
+    assignments = (
+        await session.scalars(select(Assignment).where(Assignment.team_id == team.id))
+    ).all()
+    contests = (
+        await session.scalars(select(Contest).where(Contest.team_id == team.id))
+    ).all()
+    student_rows = (
+        await session.scalars(
+            select(Student).where(Student.team_id == team.id, Student.left_team.is_(False), Student.graduated.is_(False))
+        )
+    ).all()
+    unknown_class = sum(1 for s in student_rows if s.class_name == Student.UNKNOWN_CLASS)
+    return {
+        "team": TeamOut.model_validate(team).model_dump(),
+        "member_count": len(members),
+        "student_count": len(student_rows),
+        "unknown_class_count": unknown_class,
+        "alert_count": len(alerts),
+        "assignment_count": len(assignments),
+        "contest_count": len(contests),
+        "alerts": [AlertOut.model_validate(a).model_dump() for a in alerts[:10]],
+    }
+
+
+# ---------- 写：作业 / 比赛 / 题目 ----------
+
+
+@router.post("/assignments", response_model=MessageOut)
+async def create_assignment(
+    body: CreateAssignmentIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    client = await _client()
+    try:
+        team = await _get_team(session)
+        luogu_training_id = None
+        if body.pids and body.kind == "training":
+            res = await client.create_training(body.title, body.description)
+            luogu_training_id = res.get("id")
+            if luogu_training_id:
+                await client.add_training_problems(luogu_training_id, body.pids)
+        assignment = Assignment(
+            team_id=team.id,
+            luogu_training_id=luogu_training_id,
+            title=body.title,
+            description=body.description,
+            kind=body.kind,
+            due_at=body.due_at,
+        )
+        session.add(assignment)
+        await session.flush()
+        for pid in body.pids:
+            problem = await _resolve_problem(session, pid)
+            session.add(
+                AssignmentProblem(assignment_id=assignment.id, problem_id=problem.id)
+            )
+        await session.commit()
+        return MessageOut(ok=True, message="作业已创建", data={"id": assignment.id})
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"创建失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.post("/assignments/{assignment_id}/add_problems", response_model=MessageOut)
+async def add_problems(
+    assignment_id: int, body: AddProblemsIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    client = await _client()
+    try:
+        assignment = await session.get(Assignment, assignment_id)
+        if not assignment:
+            raise HTTPException(status_code=404, detail="作业不存在")
+        if assignment.luogu_training_id and body.pids:
+            await client.add_training_problems(assignment.luogu_training_id, body.pids)
+        for pid in body.pids:
+            problem = await _resolve_problem(session, pid)
+            exists = await session.scalar(
+                select(AssignmentProblem).where(
+                    AssignmentProblem.assignment_id == assignment_id,
+                    AssignmentProblem.problem_id == problem.id,
+                )
+            )
+            if not exists:
+                session.add(
+                    AssignmentProblem(
+                        assignment_id=assignment_id, problem_id=problem.id
+                    )
+                )
+        await session.commit()
+        return MessageOut(ok=True, message=f"已添加 {len(body.pids)} 题")
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"添加失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.post("/contests", response_model=MessageOut)
+async def create_contest(
+    body: CreateContestIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    client = await _client()
+    try:
+        team = await _get_team(session)
+        start = int(body.start_time.timestamp()) if body.start_time else None
+        end = int(body.end_time.timestamp()) if body.end_time else None
+        res = await client.create_contest(body.name, body.rule_type, start, end)
+        contest_id = res.get("id")
+        if not contest_id:
+            return MessageOut(ok=False, message="洛谷未返回比赛 ID，可能参数不完整")
+        if body.pids:
+            scores = {pid: body.scores.get(pid, 100) for pid in body.pids}
+            await client.edit_contest_problems(contest_id, body.pids, scores)
+        contest = Contest(
+            team_id=team.id,
+            luogu_contest_id=contest_id,
+            name=body.name,
+            rule_type=body.rule_type,
+            start_time=body.start_time,
+            end_time=body.end_time,
+        )
+        session.add(contest)
+        await session.commit()
+        return MessageOut(
+            ok=True, message=f"比赛已创建（洛谷 ID {contest_id}）", data={"luogu_id": contest_id}
+        )
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"创建失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.post("/problems", response_model=MessageOut)
+async def create_problem(
+    body: CreateProblemIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    client = await _client()
+    try:
+        res = await client.create_problem(
+            title=body.title,
+            difficulty=body.difficulty,
+            description=body.description,
+            input_format=body.input_format,
+            output_format=body.output_format,
+            example_input=body.example_input,
+            example_output=body.example_output,
+        )
+        pid = res.get("pid")
+        if not pid:
+            return MessageOut(ok=False, message="洛谷未返回题目 PID")
+        await _resolve_problem(session, pid)
+        await session.commit()
+        return MessageOut(ok=True, message=f"题目已创建（{pid}）", data={"pid": pid})
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"创建失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.post("/problems/search", response_model=dict)
+async def search_problems(
+    body: SearchProblemIn, session: AsyncSession = Depends(get_session)
+) -> dict:
+    client = await _client()
+    try:
+        data = await client.search_problems(body.keyword, body.page)
+        problems = data.get("problems") or []
+        result = []
+        for p in problems:
+            result.append(
+                {
+                    "pid": p.get("pid"),
+                    "title": p.get("title"),
+                    "difficulty": p.get("difficulty"),
+                }
+            )
+        return {"ok": True, "count": len(result), "problems": result}
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return {"ok": False, "message": str(e), "problems": []}
+    finally:
+        await client.close()
+
+
+# ---------- 监控规则 ----------
+
+
+@router.post("/rules", response_model=MessageOut)
+async def create_rule(
+    body: CreateRuleIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    team = await _get_team(session)
+    rule = MonitorRule(
+        team_id=team.id, name=body.name, kind=body.kind, threshold=body.threshold
+    )
+    session.add(rule)
+    await session.commit()
+    return MessageOut(ok=True, message="规则已创建", data={"id": rule.id})
+
+
+@router.get("/rules", response_model=list)
+async def list_rules(session: AsyncSession = Depends(get_session)) -> list:
+    team = await _get_team(session)
+    rows = (
+        await session.scalars(select(MonitorRule).where(MonitorRule.team_id == team.id))
+    ).all()
+    return [
+        {"id": r.id, "name": r.name, "kind": r.kind, "threshold": r.threshold, "enabled": r.enabled}
+        for r in rows
+    ]
+
+
+# ================================================================
+# 团队管理：账号下的多个洛谷团队
+# ================================================================
+
+
+async def _team_card(session: AsyncSession, team: Team) -> dict:
+    """构造团队卡片：成员数 / 学生档案数 / 近14天活跃数。"""
+    from sqlalchemy import func as _func
+
+    member_count = await session.scalar(
+        select(_func.count()).where(
+            Member.team_id == team.id, Member.left_team.is_(False), Member.graduated.is_(False)
+        )
+    )
+    student_count = await session.scalar(
+        select(_func.count()).where(
+            Student.team_id == team.id, Student.left_team.is_(False), Student.graduated.is_(False)
+        )
+    )
+    left_count = await session.scalar(
+        select(_func.count()).where(
+            Student.team_id == team.id, Student.left_team.is_(True)
+        )
+    )
+    graduated_count = await session.scalar(
+        select(_func.count()).where(
+            Student.team_id == team.id, Student.graduated.is_(True)
+        )
+    )
+    now = datetime.utcnow()
+    cutoff = now - timedelta(days=14)
+    active = await session.scalar(
+        select(_func.count())
+        .where(
+            Member.team_id == team.id,
+            Member.left_team.is_(False), Member.graduated.is_(False),
+            Member.last_submit_at >= cutoff,
+        )
+    )
+    return {
+        "id": team.id,
+        "luogu_team_id": team.luogu_team_id,
+        "name": team.name,
+        "description": team.description,
+        "member_count": int(member_count or 0),
+        "student_count": int(student_count or 0),
+        "active_count": int(active or 0),
+        "left_count": int(left_count or 0),
+        "graduated_count": int(graduated_count or 0),
+    }
+
+
+@router.get("/teams", response_model=list[TeamOutWithCount])
+async def list_teams(session: AsyncSession = Depends(get_session)) -> list:
+    """已纳入管理的团队列表（含配置中声明但尚未同步的团队）。"""
+    teams = (await session.scalars(select(Team).order_by(Team.luogu_team_id))).all()
+    synced_ids = {t.luogu_team_id for t in teams}
+    result = [await _team_card(session, t) for t in teams]
+    # 把 .env 里配置但数据库里还没有的团队补成空卡片，方便一键同步
+    for tid in LUOGU_TEAM_IDS:
+        if tid not in synced_ids:
+            result.append({
+                "id": 0,
+                "luogu_team_id": tid,
+                "name": f"团队{tid}",
+                "description": "已配置，尚未同步",
+                "member_count": 0,
+                "student_count": 0,
+                "active_count": 0,
+                "left_count": 0,
+                "graduated_count": 0,
+            })
+    result.sort(key=lambda x: x["luogu_team_id"])
+    return result
+
+
+@router.post("/teams", response_model=MessageOut)
+async def add_team(
+    body: CreateTeamIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    """添加一个待管理团队（本地建档；成员用「同步团队成员」拉取）。"""
+    existing = await session.scalar(
+        select(Team).where(Team.luogu_team_id == body.luogu_team_id)
+    )
+    if existing:
+        return MessageOut(ok=False, message=f"团队 {body.luogu_team_id} 已在管理中")
+    team = Team(
+        luogu_team_id=body.luogu_team_id,
+        name=body.name or f"团队{body.luogu_team_id}",
+        description=body.description,
+    )
+    session.add(team)
+    await session.commit()
+    return MessageOut(
+        ok=True,
+        message=f"团队 {body.luogu_team_id} 已添加，请到「更新操作」同步团队成员",
+        data={"luogu_team_id": body.luogu_team_id, "id": team.id},
+    )
+
+
+@router.post("/teams/{luogu_team_id}/sync", response_model=MessageOut)
+async def sync_team(
+    luogu_team_id: int, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    """同步指定团队的成员与学生档案。"""
+    client = await _client()
+    try:
+        team = await sync.ensure_team(client, session, luogu_team_id=luogu_team_id)
+        count = await sync.sync_members(client, session, team)
+        stud = await student_service.sync_students(client, session, team)
+        return MessageOut(
+            ok=True,
+            message=f"团队 {luogu_team_id}：同步 {count} 名成员，学生档案新建 {stud['created']} / 更新 {stud['updated']}",
+            data={"count": count, **stud},
+        )
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"同步失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.delete("/teams/{luogu_team_id}", response_model=MessageOut)
+async def remove_team(
+    luogu_team_id: int, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    """从管理中移除团队（连同其成员/学生/作业等数据）。兴趣组成员会一并清理。"""
+    team = await session.scalar(select(Team).where(Team.luogu_team_id == luogu_team_id))
+    if not team:
+        return MessageOut(ok=False, message="团队不存在")
+    from sqlalchemy import delete as _delete
+
+    # 兴趣组中属于本团队的学生先移除
+    stu_ids = (
+        await session.scalars(select(Student.id).where(Student.team_id == team.id))
+    ).all()
+    member_ids = (
+        await session.scalars(select(Member.id).where(Member.team_id == team.id))
+    ).all()
+    if stu_ids:
+        await session.execute(
+            _delete(InterestGroupMember).where(
+                InterestGroupMember.student_id.in_(stu_ids)
+            )
+        )
+    # 依赖成员的子表
+    if member_ids:
+        await session.execute(
+            _delete(Alert).where(Alert.member_id.in_(member_ids))
+        )
+        await session.execute(
+            _delete(ScoreSnapshot).where(ScoreSnapshot.member_id.in_(member_ids))
+        )
+        await session.execute(
+            _delete(Submission).where(Submission.member_id.in_(member_ids))
+        )
+        await session.execute(
+            _delete(Student).where(Student.member_id.in_(member_ids))
+        )
+    # 作业/比赛相关
+    assignment_ids = (
+        await session.scalars(select(Assignment.id).where(Assignment.team_id == team.id))
+    ).all()
+    if assignment_ids:
+        await session.execute(
+            _delete(AssignmentProblem).where(
+                AssignmentProblem.assignment_id.in_(assignment_ids)
+            )
+        )
+        await session.execute(
+            _delete(ScoreSnapshot).where(
+                ScoreSnapshot.assignment_id.in_(assignment_ids)
+            )
+        )
+    contest_ids = (
+        await session.scalars(select(Contest.id).where(Contest.team_id == team.id))
+    ).all()
+    if contest_ids:
+        await session.execute(
+            _delete(ScoreSnapshot).where(ScoreSnapshot.contest_id.in_(contest_ids))
+        )
+    await session.execute(
+        _delete(Assignment).where(Assignment.team_id == team.id)
+    )
+    await session.execute(_delete(Contest).where(Contest.team_id == team.id))
+    await session.execute(
+        _delete(MonitorRule).where(MonitorRule.team_id == team.id)
+    )
+    await session.execute(_delete(Member).where(Member.team_id == team.id))
+    await session.execute(_delete(Student).where(Student.team_id == team.id))
+    await session.delete(team)
+    await session.commit()
+    return MessageOut(ok=True, message=f"团队 {luogu_team_id} 已移除")
+
+
+# ================================================================
+# 退队名单：名单内学生不计入任何团队统计
+# ================================================================
+
+
+@router.get("/retired", response_model=list[GroupMemberOut])
+async def list_retired(session: AsyncSession = Depends(get_session)) -> list:
+    """当前团队的退队名单（含最近提交/解题数，便于教练核对）。"""
+    from sqlalchemy import func as _func
+
+    team = await _get_team(session)
+    rows = await session.execute(
+        select(Student, Member, Team)
+        .join(Member, Student.member_id == Member.id)
+        .join(Team, Student.team_id == Team.id)
+        .where(Student.team_id == team.id, Student.left_team.is_(True))
+        .order_by(Student.class_name, Student.name)
+    )
+    triples = rows.all()
+    member_ids = [m.id for _, m, _ in triples]
+    solved_map: dict[int, int] = {}
+    if member_ids:
+        sc = await session.execute(
+            select(Submission.member_id, _func.count(_func.distinct(Submission.pid)))
+            .where(
+                Submission.member_id.in_(member_ids),
+                (Submission.score >= 100) | (Submission.status == 12),
+                Submission.pid != "",
+            )
+            .group_by(Submission.member_id)
+        )
+        solved_map = {r[0]: int(r[1]) for r in sc.all()}
+
+    now = datetime.utcnow()
+    result = []
+    for stu, mem, team_row in triples:
+        last = mem.last_submit_at
+        if last and last.tzinfo:
+            last = last.astimezone(timezone.utc).replace(tzinfo=None)
+        idle = (now - last).days if last else None
+        result.append({
+            "student_id": stu.id,
+            "luogu_uid": stu.luogu_uid,
+            "luogu_name": stu.luogu_name,
+            "name": stu.name or stu.luogu_name,
+            "grade": stu.grade,
+            "class_name": stu.class_name,
+            "graduated": stu.graduated,
+            "team_id": team_row.id,
+            "luogu_team_id": team_row.luogu_team_id,
+            "team_name": team_row.name,
+            "solved_count": solved_map.get(mem.id, 0),
+            "last_submit_at": last.isoformat() if last else None,
+            "idle_days": idle,
+            "active": idle is not None and idle <= 14,
+            "left_team": True,
+        })
+    return result
+
+
+@router.post("/retired", response_model=MessageOut)
+async def update_retired(
+    body: RetireIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    """批量加入/移出退队名单。left_team=True 加入，False 恢复。同步维护 Student 与 Member。"""
+    if not body.student_ids:
+        return MessageOut(ok=False, message="未指定学生")
+    students = (
+        await session.scalars(select(Student).where(Student.id.in_(body.student_ids)))
+    ).all()
+    if not students:
+        return MessageOut(ok=False, message="未找到这些学生档案")
+    member_ids = [s.member_id for s in students]
+    for s in students:
+        s.left_team = body.left_team
+    if member_ids:
+        members = (
+            await session.scalars(select(Member).where(Member.id.in_(member_ids)))
+        ).all()
+        for m in members:
+            m.left_team = body.left_team
+    await session.commit()
+    action = "加入退队名单" if body.left_team else "恢复在队"
+    return MessageOut(
+        ok=True,
+        message=f"已将 {len(students)} 名学生{action}",
+        data={"count": len(students), "left_team": body.left_team},
+    )
+
+
+# ================================================================
+# 全局学生池：建兴趣组时跨团队挑选学生
+# ================================================================
+
+
+@router.get("/students/all", response_model=list[GroupMemberOut])
+async def list_all_students(session: AsyncSession = Depends(get_session)) -> list:
+    """所有已管理团队的学生档案（跨团队），用于挑选兴趣组成员。"""
+    rows = await session.execute(
+        select(Student, Member, Team)
+        .join(Member, Student.member_id == Member.id)
+        .join(Team, Student.team_id == Team.id)
+        .where(Student.left_team.is_(False), Student.graduated.is_(False))
+        .order_by(Team.luogu_team_id, Student.class_name, Student.name)
+    )
+    from sqlalchemy import func as _func
+
+    all_rows = rows.all()
+    member_ids = [mem.id for _, mem, _ in all_rows]
+    solved_map: dict[int, int] = {}
+    if member_ids:
+        sc = await session.execute(
+            select(Submission.member_id, _func.count(_func.distinct(Submission.pid)))
+            .where(
+                Submission.member_id.in_(member_ids),
+                (Submission.score >= 100) | (Submission.status == 12),
+                Submission.pid != "",
+            )
+            .group_by(Submission.member_id)
+        )
+        solved_map = {r[0]: int(r[1]) for r in sc.all()}
+
+    now = datetime.utcnow()
+    result = []
+    for stu, mem, team in all_rows:
+        last = mem.last_submit_at
+        if last and last.tzinfo:
+            last = last.astimezone(timezone.utc).replace(tzinfo=None)
+        idle = (now - last).days if last else None
+        result.append({
+            "student_id": stu.id,
+            "luogu_uid": stu.luogu_uid,
+            "luogu_name": stu.luogu_name,
+            "name": stu.name or stu.luogu_name,
+            "grade": stu.grade,
+            "class_name": stu.class_name,
+            "graduated": stu.graduated,
+            "team_id": team.id,
+            "luogu_team_id": team.luogu_team_id,
+            "team_name": team.name,
+            "solved_count": solved_map.get(mem.id, 0),
+            "last_submit_at": last.isoformat() if last else None,
+            "idle_days": idle,
+            "active": idle is not None and idle <= 14,
+        })
+    return result
+
+
+# ================================================================
+# 兴趣组（虚拟班级）
+# ================================================================
+
+
+async def _group_out(session: AsyncSession, g: InterestGroup) -> dict:
+    rows = await session.execute(
+        select(Student.team_id)
+        .join(InterestGroupMember, InterestGroupMember.student_id == Student.id)
+        .where(InterestGroupMember.group_id == g.id, Student.left_team.is_(False), Student.graduated.is_(False))
+    )
+    team_ids = {r[0] for r in rows.all()}
+    from sqlalchemy import func as _func
+
+    member_count = await session.scalar(
+        select(_func.count())
+        .select_from(InterestGroupMember)
+        .join(Student, InterestGroupMember.student_id == Student.id)
+        .where(InterestGroupMember.group_id == g.id, Student.left_team.is_(False), Student.graduated.is_(False))
+    )
+    return {
+        "id": g.id,
+        "name": g.name,
+        "description": g.description,
+        "color": g.color,
+        "member_count": int(member_count or 0),
+        "team_count": len(team_ids),
+        "created_at": g.created_at.isoformat() if g.created_at else None,
+    }
+
+
+@router.get("/groups", response_model=list[InterestGroupOut])
+async def list_groups(session: AsyncSession = Depends(get_session)) -> list:
+    groups = (
+        await session.scalars(select(InterestGroup).order_by(InterestGroup.id))
+    ).all()
+    return [await _group_out(session, g) for g in groups]
+
+
+@router.post("/groups", response_model=MessageOut)
+async def create_group(
+    body: CreateGroupIn, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    g = InterestGroup(
+        name=body.name.strip(), description=body.description, color=body.color
+    )
+    session.add(g)
+    await session.flush()
+    count = await group_service.replace_group_members(
+        session, g.id, body.student_ids
+    )
+    await session.commit()
+    return MessageOut(
+        ok=True,
+        message=f"兴趣组「{g.name}」已创建，含 {count} 名学生",
+        data={"id": g.id, "member_count": count},
+    )
+
+
+@router.get("/groups/{group_id}", response_model=dict)
+async def get_group(
+    group_id: int, session: AsyncSession = Depends(get_session)
+) -> dict:
+    g = await session.get(InterestGroup, group_id)
+    if not g:
+        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    out = await _group_out(session, g)
+    triples = await group_service.get_group_students(session, group_id)
+    out["members"] = [
+        {
+            "student_id": stu.id,
+            "luogu_uid": stu.luogu_uid,
+            "luogu_name": stu.luogu_name,
+            "name": stu.name or stu.luogu_name,
+            "grade": stu.grade,
+            "class_name": stu.class_name,
+            "graduated": stu.graduated,
+            "luogu_team_id": team.luogu_team_id,
+            "team_name": team.name,
+        }
+        for stu, _, team in triples
+    ]
+    return out
+
+
+@router.put("/groups/{group_id}", response_model=MessageOut)
+async def update_group(
+    group_id: int,
+    body: UpdateGroupIn,
+    session: AsyncSession = Depends(get_session),
+) -> MessageOut:
+    g = await session.get(InterestGroup, group_id)
+    if not g:
+        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    if body.name is not None:
+        g.name = body.name.strip()
+    if body.description is not None:
+        g.description = body.description
+    if body.color is not None:
+        g.color = body.color
+    count = None
+    if body.student_ids is not None:
+        count = await group_service.replace_group_members(
+            session, group_id, body.student_ids
+        )
+    await session.commit()
+    msg = f"兴趣组「{g.name}」已更新"
+    if count is not None:
+        msg += f"，现有 {count} 名学生"
+    return MessageOut(ok=True, message=msg, data={"id": group_id})
+
+
+@router.delete("/groups/{group_id}", response_model=MessageOut)
+async def delete_group(
+    group_id: int, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    from sqlalchemy import delete as _delete
+
+    g = await session.get(InterestGroup, group_id)
+    if not g:
+        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    await session.execute(
+        _delete(InterestGroupMember).where(InterestGroupMember.group_id == group_id)
+    )
+    await session.delete(g)
+    await session.commit()
+    return MessageOut(ok=True, message=f"兴趣组「{g.name}」已删除")
+
+
+@router.get("/groups/{group_id}/dashboard", response_model=dict)
+async def group_dashboard(
+    group_id: int,
+    low_days: int = 14,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """虚拟班级学习状态总览：跨团队聚合做题数、活跃度、难度、算法、趋势。"""
+    g = await session.get(InterestGroup, group_id)
+    if not g:
+        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    data = await group_service.group_summary(session, group_id, low_days=low_days)
+    data["group"] = await _group_out(session, g)
+    return data
+
+
+# ================================================================
+# 团队比赛统计（兴趣组积分排名用）
+# ================================================================
+
+
+@router.post("/contests/sync", response_model=MessageOut)
+async def sync_contests(
+    body: ContestSyncIn | None = None,
+    session: AsyncSession = Depends(get_session),
+) -> MessageOut:
+    """同步当前团队的比赛列表与排行榜。
+
+    contest_ids 为空：同步团队全部比赛（列表 + 每场排行榜）；
+    指定 contest_ids：只同步这些比赛的排行榜。
+    """
+    client = await _client()
+    try:
+        team = await _get_team(session)
+        ids = body.contest_ids if body else []
+        if ids:
+            total_parts = 0
+            for cid in ids:
+                res = await sync.sync_contest_scoreboard(client, session, team, cid)
+                total_parts += res["participants"]
+            return MessageOut(
+                ok=True,
+                message=f"已同步 {len(ids)} 场比赛排行榜，共 {total_parts} 条参赛记录",
+                data={"contests": len(ids), "participants": total_parts},
+            )
+        # 全量：先拉列表，再逐场拉排行榜
+        n_contests = await sync.sync_team_contest_list(client, session, team)
+        contest_rows = (
+            await session.scalars(select(Contest).where(Contest.team_id == team.id))
+        ).all()
+        total_parts = 0
+        failed = 0
+        for c in contest_rows:
+            try:
+                res = await sync.sync_contest_scoreboard(
+                    client, session, team, c.luogu_contest_id
+                )
+                total_parts += res["participants"]
+            except Exception:  # noqa: BLE001 单场失败不影响其他
+                failed += 1
+        msg = f"团队 {team.luogu_team_id}：{n_contests} 场比赛，同步 {total_parts} 条参赛记录"
+        if failed:
+            msg += f"，{failed} 场排行榜拉取失败"
+        return MessageOut(
+            ok=True,
+            message=msg,
+            data={"contests": n_contests, "participants": total_parts, "failed": failed},
+        )
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"同步失败：{e}")
+    finally:
+        await client.close()
+
+
+@router.get("/contests/synced", response_model=list[dict])
+async def list_synced_contests(session: AsyncSession = Depends(get_session)) -> list:
+    """已入库的比赛列表（当前团队），含参赛记录数。"""
+    from sqlalchemy import func as _func
+
+    team = await _get_team(session)
+    rows = await session.execute(
+        select(Contest, _func.count(ContestParticipant.id))
+        .outerjoin(
+            ContestParticipant,
+            ContestParticipant.contest_id == Contest.luogu_contest_id,
+        )
+        .where(Contest.team_id == team.id)
+        .group_by(Contest.id)
+        .order_by(Contest.start_time.desc())
+    )
+    return [
+        {
+            "id": c.id,
+            "luogu_contest_id": c.luogu_contest_id,
+            "name": c.name,
+            "start_time": c.start_time.isoformat() if c.start_time else None,
+            "participant_count": int(n or 0),
+        }
+        for c, n in rows.all()
+    ]
+
+
+@router.get("/groups/{group_id}/contests", response_model=dict)
+async def group_contest_stats(
+    group_id: int, session: AsyncSession = Depends(get_session)
+) -> dict:
+    """兴趣组团队比赛统计：积分总榜、成员明细、参赛比赛清单。"""
+    return await scoring_service.group_contest_stats(session, group_id)
+
+
+@router.post("/groups/{group_id}/contests/sync", response_model=MessageOut)
+async def sync_group_contests(
+    group_id: int, session: AsyncSession = Depends(get_session)
+) -> MessageOut:
+    """同步兴趣组涉及的所有团队（组员所属团队）的比赛列表与排行榜。"""
+    g = await session.get(InterestGroup, group_id)
+    if not g:
+        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    # 组内学生所属团队
+    rows = await session.execute(
+        select(Team)
+        .join(Student, Student.team_id == Team.id)
+        .join(InterestGroupMember, InterestGroupMember.student_id == Student.id)
+        .where(InterestGroupMember.group_id == group_id, Student.left_team.is_(False), Student.graduated.is_(False))
+        .distinct()
+    )
+    teams = rows.scalars().all()
+    if not teams:
+        return MessageOut(ok=False, message="兴趣组暂无成员")
+
+    client = await _client()
+    try:
+        total_contests = 0
+        total_parts = 0
+        failed = 0
+        for team in teams:
+            total_contests += await sync.sync_team_contest_list(client, session, team)
+            contest_rows = (
+                await session.scalars(
+                    select(Contest).where(Contest.team_id == team.id)
+                )
+            ).all()
+            for c in contest_rows:
+                try:
+                    res = await sync.sync_contest_scoreboard(
+                        client, session, team, c.luogu_contest_id
+                    )
+                    total_parts += res["participants"]
+                except Exception:  # noqa: BLE001
+                    failed += 1
+        return MessageOut(
+            ok=True,
+            message=f"同步 {len(teams)} 个团队、{total_contests} 场比赛，{total_parts} 条参赛记录"
+            + (f"，{failed} 场失败" if failed else ""),
+            data={"teams": len(teams), "contests": total_contests, "participants": total_parts},
+        )
+    except (LuoguAuthError, Exception) as e:  # noqa: BLE001
+        return MessageOut(ok=False, message=f"同步失败：{e}")
+    finally:
+        await client.close()

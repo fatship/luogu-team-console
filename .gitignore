@@ -1,0 +1,21 @@
+# 本地数据库（开发用 SQLite，内含真实学生数据，切勿提交）
+coach.db
+*.db
+
+# 环境变量（含洛谷 Cookie、数据库凭证、管理员初始密码，切勿提交）
+.env
+
+# AI 协作工具的本地工作记录（含真实学生姓名等，不参与开源）
+.workbuddy/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# 临时文件 / 日志 / 截图
+*.log
+.tmp_verify/
+.DS_Store
+Thumbs.db

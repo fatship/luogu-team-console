@@ -1,0 +1,355 @@
+"""领域数据模型（SQLAlchemy 2.0 异步风格）。
+
+覆盖教练工作台的核心实体：
+- Team / Member：训练团队与学生成员
+- Problem / Assignment / AssignmentProblem：题目与作业（洛谷题单/训练）
+- Contest：比赛
+- Submission / ScoreSnapshot：提交记录与成绩快照（用于趋势监控）
+- MonitorRule / Alert：状态监控规则与预警
+- InterestGroup / InterestGroupMember：兴趣组（虚拟班级）及其跨团队学生成员
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Team(Base):
+    __tablename__ = "teams"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    luogu_team_id: Mapped[int] = mapped_column(unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    # 上次一键升级时间（每个 9 月升级季只允许升级一次，防止误点连升两级）
+    last_upgrade_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class Member(Base):
+    __tablename__ = "members"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    luogu_uid: Mapped[int] = mapped_column(index=True)
+    luogu_name: Mapped[str] = mapped_column(String(100), default="")
+    team_nickname: Mapped[str] = mapped_column(String(100), default="")
+    role: Mapped[str] = mapped_column(String(20), default="member")  # member/manager/master
+    joined_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_submit_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_sync_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # 退队标记：True 表示该学生已加入"退队名单"，不再计入任何团队统计。
+    left_team: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    # 毕业标记：高三升级后转为毕业，同样不计入团队统计。
+    graduated: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+
+
+class Student(Base):
+    """学生档案：把洛谷账号对应到真实学生（姓名 + 班级）。
+
+    一个 Member（洛谷账号）对应一个 Student。姓名/班级优先从洛谷团队备注
+    （realName）解析；解析不到班级时填 "待确定"。教练手动修正后 manual_edited
+    置 True，后续同步不再覆盖姓名/班级，只更新账号昵称与原始备注。
+    """
+
+    __tablename__ = "students"
+
+    UNKNOWN_CLASS = "待确定"
+    UNKNOWN_GRADE = "待确定"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id"), unique=True, index=True
+    )
+    luogu_uid: Mapped[int] = mapped_column(index=True)
+    luogu_name: Mapped[str] = mapped_column(String(100), default="")
+    remark: Mapped[str] = mapped_column(String(200), default="")  # 洛谷团队备注原文
+    name: Mapped[str] = mapped_column(String(100), default="")  # 解析/编辑后的姓名
+    # 年级与班级分离：grade 为标准年级（如"五年级/初一/高一/毕业"），
+    # class_name 仅存班级（如"7班/三班"），均为"待确定"表示未识别。
+    grade: Mapped[str] = mapped_column(
+        String(50), default=UNKNOWN_GRADE, index=True
+    )
+    class_name: Mapped[str] = mapped_column(
+        String(100), default=UNKNOWN_CLASS, index=True
+    )  # 班级（不含年级）
+    notes: Mapped[str] = mapped_column(Text, default="")  # 教练补充备注
+    manual_edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 退队标记：与 Member.left_team 同步维护，便于按学生档案直接过滤。
+    left_team: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    # 毕业标记：与 Member.graduated 同步维护；高三升级后为 True。
+    graduated: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class Problem(Base):
+    __tablename__ = "problems"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pid: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    difficulty: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    tags: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON 字符串列表
+    source: Mapped[str] = mapped_column(String(20), default="luogu")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Assignment(Base):
+    """作业 / 训练（对应洛谷题单 training）。"""
+
+    __tablename__ = "assignments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    luogu_training_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(20), default="training")  # training/contest
+    due_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")  # active/closed
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AssignmentProblem(Base):
+    __tablename__ = "assignment_problems"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id"), index=True)
+    problem_id: Mapped[int] = mapped_column(ForeignKey("problems.id"), index=True)
+    score_weight: Mapped[int] = mapped_column(Integer, default=100)
+
+
+class Contest(Base):
+    __tablename__ = "contests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    luogu_contest_id: Mapped[int] = mapped_column(index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    rule_type: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    start_time: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    end_time: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="synced")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Submission(Base):
+    __tablename__ = "submissions"
+    __table_args__ = (UniqueConstraint("record_id", name="uq_submission_record"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True)
+    problem_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("problems.id"), nullable=True, index=True
+    )
+    contest_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("contests.id"), nullable=True, index=True
+    )
+    record_id: Mapped[int] = mapped_column(index=True)
+    pid: Mapped[str] = mapped_column(String(20), default="")
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[int] = mapped_column(Integer, default=0)  # 洛谷提交状态码
+    status_text: Mapped[str] = mapped_column(String(40), default="")
+    language: Mapped[str] = mapped_column(String(20), default="")
+    submit_time: Mapped[datetime] = mapped_column(DateTime)
+    is_contest: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ContestParticipant(Base):
+    """比赛参赛记录：从洛谷比赛排行榜拉取，记录每位选手的名次与得分。
+
+    用于兴趣组「团队比赛统计」：按名次阶梯赋积分并排名。
+    以 (contest_id, uid) 唯一，重复同步时更新。
+    """
+
+    __tablename__ = "contest_participants"
+    __table_args__ = (
+        UniqueConstraint("contest_id", "uid", name="uq_contest_participant"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contest_id: Mapped[int] = mapped_column(index=True)  # 洛谷比赛 ID
+    team_id: Mapped[int] = mapped_column(
+        ForeignKey("teams.id"), nullable=True, index=True
+    )  # 所属团队（比赛主办/同步来源）
+    uid: Mapped[int] = mapped_column(index=True)  # 洛谷用户 UID
+    name: Mapped[str] = mapped_column(String(100), default="")  # 洛谷昵称
+    real_name: Mapped[str] = mapped_column(String(200), default="")  # 团队备注
+    rank: Mapped[int] = mapped_column(Integer, default=0)  # 名次（1 起）
+    score: Mapped[int] = mapped_column(Integer, default=0)  # 总分
+    running_time: Mapped[int] = mapped_column(Integer, default=0)  # 用时（秒）
+    participant_count: Mapped[int] = mapped_column(Integer, default=0)  # 该场参赛总人数
+    synced_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ScoreSnapshot(Base):
+    """某成员在某作业/比赛上的成绩快照，用于趋势监控。"""
+
+    __tablename__ = "score_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True)
+    assignment_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("assignments.id"), nullable=True, index=True
+    )
+    contest_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("contests.id"), nullable=True, index=True
+    )
+    total_score: Mapped[int] = mapped_column(Integer, default=0)
+    solved_count: Mapped[int] = mapped_column(Integer, default=0)
+    submit_count: Mapped[int] = mapped_column(Integer, default=0)
+    snapshot_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class MonitorRule(Base):
+    __tablename__ = "monitor_rules"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(
+        String(30)
+    )  # no_submit_days / score_below / unsolved_assignments
+    threshold: Mapped[int] = mapped_column(Integer, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Alert(Base):
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True)
+    rule_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("monitor_rules.id"), nullable=True
+    )
+    message: Mapped[str] = mapped_column(Text)
+    severity: Mapped[str] = mapped_column(String(20), default="warning")  # info/warning/danger
+    resolved: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class InterestGroup(Base):
+    """兴趣组 / 虚拟班级。
+
+    一个兴趣组是从多个洛谷团队里挑选出的学生集合，与真实团队是多对多关系：
+    一个学生可加入多个兴趣组，一个兴趣组可包含来自不同团队的学生。
+    成员通过 InterestGroupMember 关联到 Student（学生档案），从而复用其
+    提交记录、画像、活跃度等全部监控能力。
+    """
+
+    __tablename__ = "interest_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    color: Mapped[str] = mapped_column(String(20), default="#3b82f6")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class Admin(Base):
+    """本地管理员账号。密码用 PBKDF2 加盐哈希存储。"""
+
+    __tablename__ = "admins"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    salt: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    password_changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AdminSession(Base):
+    """管理员登录会话：token 存签名 Cookie，服务端记录有效期。"""
+
+    __tablename__ = "admin_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    admin_id: Mapped[int] = mapped_column(ForeignKey("admins.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class StudentAccount(Base):
+    """学生端登录账号。
+
+    首次登录时按洛谷用户名自动创建，初始密码同用户名；首次登录必须
+    修改密码并确认班级状态。有管理员权限的账号不走学生端。
+    """
+
+    __tablename__ = "student_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(
+        ForeignKey("students.id"), unique=True, index=True
+    )
+    username: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    salt: Mapped[str] = mapped_column(String(64))
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=True)
+    profile_completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    password_changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class StudentSession(Base):
+    """学生端登录会话。"""
+
+    __tablename__ = "student_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("student_accounts.id"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class InterestGroupMember(Base):
+    """兴趣组成员：Student 与 InterestGroup 的关联表。"""
+
+    __tablename__ = "interest_group_members"
+    __table_args__ = (
+        UniqueConstraint("group_id", "student_id", name="uq_group_student"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("interest_groups.id"), index=True
+    )
+    student_id: Mapped[int] = mapped_column(
+        ForeignKey("students.id"), index=True
+    )
+    joined_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

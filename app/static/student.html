@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>学生中心 · 洛谷多团队管理控制台</title>
+  <link rel="stylesheet" href="/assets/styles.css?v=15" />
+</head>
+<body class="student-body">
+  <header class="topbar">
+    <div class="brand">🎓 学生中心</div>
+    <div class="team" id="studentName">加载中…</div>
+    <div class="status" id="studentMeta"></div>
+    <div class="admin-area">
+      <span class="admin-badge" id="studentBadge">学生</span>
+      <button type="button" class="mini" id="logoutStudent">退出登录</button>
+    </div>
+  </header>
+
+  <nav class="mainnav" id="studentNav">
+    <button class="nav-btn active" data-tab="info">👤 信息维护</button>
+    <button class="nav-btn" data-tab="profile">🧠 学习画像</button>
+    <button class="nav-btn" data-tab="completed">📅 完成题目</button>
+  </nav>
+
+  <main class="container">
+    <!-- 首次登录强制设置 -->
+    <section class="panel hidden" id="setupView">
+      <h2>首次登录设置</h2>
+      <div class="hint">首次登录需要修改初始密码（初始密码为你的洛谷用户名）并确认年级、班级状态。完成后才能进入学生中心。</div>
+      <form id="setupForm" class="student-form">
+        <label>姓名</label>
+        <input id="setupName" placeholder="你的真实姓名" />
+        <label>年级</label>
+        <select id="setupGrade">
+          <option value="">请选择</option>
+          <option>一年级</option><option>二年级</option><option>三年级</option>
+          <option>四年级</option><option>五年级</option><option>六年级</option>
+          <option>初一</option><option>初二</option><option>初三</option>
+          <option>高一</option><option>高二</option><option>高三</option>
+        </select>
+        <label>班级</label>
+        <select id="setupClass">
+          <option value="">请选择班级</option>
+          <option>1班</option><option>2班</option><option>3班</option><option>4班</option><option>5班</option>
+          <option>6班</option><option>7班</option><option>8班</option><option>9班</option><option>10班</option>
+          <option>11班</option><option>12班</option><option>13班</option><option>14班</option><option>15班</option>
+          <option>16班</option><option>17班</option><option>18班</option><option>19班</option><option>20班</option>
+          <option>英才班</option><option>创新班</option>
+        </select>
+        <label>当前密码</label>
+        <input id="setupOldPwd" type="password" placeholder="初始密码为洛谷用户名" required />
+        <label>新密码</label>
+        <input id="setupNewPwd" type="password" placeholder="至少 6 位" required />
+        <label>确认新密码</label>
+        <input id="setupConfirmPwd" type="password" required />
+        <div id="setupError" class="login-error hidden"></div>
+        <button type="submit" class="primary">保存并进入学生中心</button>
+      </form>
+    </section>
+
+    <!-- 信息维护 -->
+    <section class="page hidden" id="tab-info">
+      <section class="panel">
+        <h2>个人信息维护</h2>
+        <div class="hint">班级从下拉列表选择（1–20班 / 英才班 / 创新班）；修改后管理员端同步的备注不会覆盖你的手动设置。</div>
+        <form id="infoForm" class="student-form">
+          <label>姓名</label>
+          <input id="infoName" placeholder="真实姓名" />
+          <label>年级</label>
+          <select id="infoGrade">
+            <option>待确定</option>
+            <option>一年级</option><option>二年级</option><option>三年级</option>
+            <option>四年级</option><option>五年级</option><option>六年级</option>
+            <option>初一</option><option>初二</option><option>初三</option>
+            <option>高一</option><option>高二</option><option>高三</option>
+            <option>毕业</option>
+          </select>
+          <label>班级</label>
+          <select id="infoClass">
+            <option value="待确定">待确定</option>
+            <option>1班</option><option>2班</option><option>3班</option><option>4班</option><option>5班</option>
+            <option>6班</option><option>7班</option><option>8班</option><option>9班</option><option>10班</option>
+            <option>11班</option><option>12班</option><option>13班</option><option>14班</option><option>15班</option>
+            <option>16班</option><option>17班</option><option>18班</option><option>19班</option><option>20班</option>
+            <option>英才班</option><option>创新班</option>
+          </select>
+          <label>备注</label>
+          <textarea id="infoNotes" placeholder="补充说明（可选）"></textarea>
+          <div id="infoError" class="login-error hidden"></div>
+          <button type="submit" class="primary">保存信息</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>修改登录密码</h2>
+        <form id="pwdForm" class="student-form">
+          <label>当前密码</label>
+          <input id="pwdOld" type="password" required />
+          <label>新密码</label>
+          <input id="pwdNew" type="password" placeholder="至少 6 位" required />
+          <label>确认新密码</label>
+          <input id="pwdConfirm" type="password" required />
+          <div id="pwdError" class="login-error hidden"></div>
+          <button type="submit">修改密码</button>
+        </form>
+      </section>
+    </section>
+
+    <!-- 学习画像 -->
+    <section class="page hidden" id="tab-profile">
+      <section class="panel">
+        <h2>练习概览</h2>
+        <div class="cards" id="profileCards"></div>
+      </section>
+      <div class="grid-2">
+        <section class="panel">
+          <h2>难度分布</h2>
+          <div id="profileDifficulty" class="chart-box"></div>
+        </section>
+        <section class="panel">
+          <h2>算法标签</h2>
+          <div id="profileTags" class="tag-cloud"></div>
+        </section>
+      </div>
+      <section class="panel">
+        <h2>近 30 天完成趋势</h2>
+        <div id="profileTrend" class="chart-box"></div>
+      </section>
+      <section class="panel">
+        <h2>擅长算法与推荐方向</h2>
+        <div id="profileAlgorithms" class="hint">加载中…</div>
+      </section>
+    </section>
+
+    <!-- 完成题目月历 -->
+    <section class="page hidden" id="tab-completed">
+      <section class="panel">
+        <h2>完成题目月历
+          <button class="mini" id="prevMonth">← 上月</button>
+          <span id="monthLabel">加载中…</span>
+          <button class="mini" id="nextMonth">下月 →</button>
+          <button class="mini" id="toggleDifficulty">隐藏难度</button>
+        </h2>
+        <div class="hint" id="completedSummary"></div>
+        <div id="difficultyLegend" class="cal-legend"></div>
+        <div id="calendar" class="calendar"></div>
+        <div class="hint">只统计洛谷题库提交（题号不以 U / T 开头且不属于比赛），AC 或满分按题目+日期去重。月历单元格背景色取当天完成题目中的最高难度颜色；每题后显示难度档位标签，本地缺失时会自动从洛谷补全，点「隐藏难度」可收起标签。</div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/assets/student.js?v=15"></script>
+</body>
+</html>
