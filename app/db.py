@@ -39,6 +39,69 @@ def _migrate_grade_class(conn) -> None:
         )
 
 
+def _migrate_submission_unique(conn) -> None:
+    """v0.6 迁移：submissions 唯一约束由 record_id 改为 (member_id, record_id)。
+
+    同一学生可能同时属于多个团队，旧约束下一条提交只能挂在一个 member 行上，
+    另一个团队该生会显示「无题库提交」。SQLite 不支持直接改约束，这里重建表并
+    保留全部历史数据；已是新约束（或全新库）时直接跳过。
+    """
+    row = conn.execute(
+        text(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='submissions'"
+        )
+    ).fetchone()
+    if not row or not row[0]:
+        return
+    sql = row[0]
+    if "uq_submission_record" not in sql and "UNIQUE (record_id)" not in sql:
+        return
+
+    conn.execute(
+        text(
+            """
+            CREATE TABLE submissions_new (
+                id INTEGER NOT NULL,
+                member_id INTEGER NOT NULL,
+                problem_id INTEGER,
+                contest_id INTEGER,
+                record_id INTEGER NOT NULL,
+                pid VARCHAR(20) NOT NULL,
+                score INTEGER NOT NULL,
+                status INTEGER NOT NULL,
+                status_text VARCHAR(40) NOT NULL,
+                language VARCHAR(20) NOT NULL,
+                submit_time DATETIME NOT NULL,
+                is_contest BOOLEAN NOT NULL,
+                PRIMARY KEY (id),
+                CONSTRAINT uq_submission_member_record UNIQUE (member_id, record_id),
+                FOREIGN KEY(member_id) REFERENCES members (id),
+                FOREIGN KEY(problem_id) REFERENCES problems (id),
+                FOREIGN KEY(contest_id) REFERENCES contests (id)
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            "INSERT INTO submissions_new (id, member_id, problem_id, contest_id, "
+            "record_id, pid, score, status, status_text, language, submit_time, "
+            "is_contest) "
+            "SELECT id, member_id, problem_id, contest_id, record_id, pid, score, "
+            "status, status_text, language, submit_time, is_contest FROM submissions"
+        )
+    )
+    conn.execute(text("DROP TABLE submissions"))
+    conn.execute(text("ALTER TABLE submissions_new RENAME TO submissions"))
+    for col in ("member_id", "problem_id", "contest_id", "record_id"):
+        conn.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS ix_submissions_{col} "
+                f"ON submissions ({col})"
+            )
+        )
+
+
 def _ensure_default_admin(conn) -> None:
     """首次启动时创建默认管理员（账号密码见 ADMIN_USERNAME / ADMIN_PASSWORD）。"""
     from .services.auth import ensure_default_admin
@@ -94,3 +157,5 @@ async def init_db() -> None:
         await conn.run_sync(_ensure_default_admin)
         # 旧库里 class_name 存的是"五年级7班"这类混合文本，拆分回写
         await conn.run_sync(_migrate_grade_class)
+        # v0.6 迁移：submissions 唯一约束改为 (member_id, record_id)
+        await conn.run_sync(_migrate_submission_unique)

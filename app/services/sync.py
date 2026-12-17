@@ -104,7 +104,7 @@ async def sync_members(client: LuoguClient, session: AsyncSession, team: Team) -
 async def _ingest_record(
     session: AsyncSession, member: Member, rec: dict, contest: Contest | None
 ) -> datetime | None:
-    """把一条洛谷提交记录写入 submissions（按 record_id 幂等）。返回提交时间。"""
+    """把一条洛谷提交记录写入 submissions（按 member_id + record_id 幂等）。返回提交时间。"""
     rid = rec.get("id")
     if rid is None:
         return None
@@ -133,7 +133,9 @@ async def _ingest_record(
     language = rec.get("language") or ""
 
     existing = await session.scalar(
-        select(Submission).where(Submission.record_id == rid)
+        select(Submission).where(
+            Submission.member_id == member.id, Submission.record_id == rid
+        )
     )
     if existing is None:
         session.add(

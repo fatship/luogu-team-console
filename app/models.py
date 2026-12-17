@@ -159,7 +159,11 @@ class Contest(Base):
 
 class Submission(Base):
     __tablename__ = "submissions"
-    __table_args__ = (UniqueConstraint("record_id", name="uq_submission_record"),)
+    # 唯一约束按 (member_id, record_id)：同一学生可能同时属于多个团队，
+    # 各团队的 member 行需要各自保存一份提交记录，否则只有一个团队能看到。
+    __table_args__ = (
+        UniqueConstraint("member_id", "record_id", name="uq_submission_member_record"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     member_id: Mapped[int] = mapped_column(ForeignKey("members.id"), index=True)
