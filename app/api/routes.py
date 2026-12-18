@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -1284,7 +1285,9 @@ async def update_retired(
 
 @router.get("/students/all", response_model=list[GroupMemberOut])
 async def list_all_students(session: AsyncSession = Depends(get_session)) -> list:
-    """所有已管理团队的学生档案（跨团队），用于挑选兴趣组成员。"""
+    """所有已管理团队的学生，按洛谷 uid 合并（同一账号只出现一条），用于挑选兴趣组成员。"""
+    from sqlalchemy import func as _func
+
     rows = await session.execute(
         select(Student, Member, Team)
         .join(Member, Student.member_id == Member.id)
@@ -1292,42 +1295,70 @@ async def list_all_students(session: AsyncSession = Depends(get_session)) -> lis
         .where(Student.left_team.is_(False), Student.graduated.is_(False))
         .order_by(Team.luogu_team_id, Student.class_name, Student.name)
     )
-    from sqlalchemy import func as _func
-
     all_rows = rows.all()
+    # uid -> 档案列表；代表档案优先手动修正 / 信息完整的
+    by_uid: dict[int, list] = defaultdict(list)
+    for stu, mem, team in all_rows:
+        by_uid[stu.luogu_uid].append((stu, mem, team))
+
     member_ids = [mem.id for _, mem, _ in all_rows]
-    solved_map: dict[int, int] = {}
+    # uid -> 全部提交过的题目（pid 去重）；同一账号跨团队只算一次
+    solved_by_uid: dict[int, set] = defaultdict(set)
+    last_by_uid: dict[int, datetime] = {}
     if member_ids:
+        member_uid = {mem.id: uid for uid, items in by_uid.items() for _, mem, _ in items}
         sc = await session.execute(
-            select(Submission.member_id, _func.count(_func.distinct(Submission.pid)))
+            select(Submission.member_id, Submission.pid, Submission.submit_time)
             .where(
                 Submission.member_id.in_(member_ids),
                 (Submission.score >= 100) | (Submission.status == 12),
                 Submission.pid != "",
             )
-            .group_by(Submission.member_id)
         )
-        solved_map = {r[0]: int(r[1]) for r in sc.all()}
+        for mid, pid, submit_time in sc.all():
+            uid = member_uid.get(mid)
+            if uid is None:
+                continue
+            solved_by_uid[uid].add(pid)
+            if submit_time:
+                t = (
+                    submit_time.astimezone(timezone.utc).replace(tzinfo=None)
+                    if submit_time.tzinfo else submit_time
+                )
+                if uid not in last_by_uid or t > last_by_uid[uid]:
+                    last_by_uid[uid] = t
 
     now = datetime.utcnow()
     result = []
-    for stu, mem, team in all_rows:
-        last = mem.last_submit_at
-        if last and last.tzinfo:
-            last = last.astimezone(timezone.utc).replace(tzinfo=None)
+    for uid, items in by_uid.items():
+        stu = group_service._best_student([s for s, _, _ in items])
+        # 代表团队：代表档案所在团队
+        rep_team = next(t for s, _, t in items if s.id == stu.id)
+        # 最后提交时间取该 uid 全部成员中的最大值（含未 AC 的最近提交）
+        last = last_by_uid.get(uid)
+        if last is None:
+            for _, m, _ in items:
+                lm = m.last_submit_at
+                if lm:
+                    lm = lm.astimezone(timezone.utc).replace(tzinfo=None) if lm.tzinfo else lm
+                    if last is None or lm > last:
+                        last = lm
         idle = (now - last).days if last else None
         result.append({
             "student_id": stu.id,
-            "luogu_uid": stu.luogu_uid,
+            "student_ids": [s.id for s, _, _ in items],
+            "luogu_uid": uid,
             "luogu_name": stu.luogu_name,
             "name": stu.name or stu.luogu_name,
             "grade": stu.grade,
             "class_name": stu.class_name,
             "graduated": stu.graduated,
-            "team_id": team.id,
-            "luogu_team_id": team.luogu_team_id,
-            "team_name": team.name,
-            "solved_count": solved_map.get(mem.id, 0),
+            "team_id": rep_team.id,
+            "luogu_team_id": rep_team.luogu_team_id,
+            "team_name": "、".join(dict.fromkeys(t.name for _, _, t in items)),
+            "team_ids": [t.id for _, _, t in items],
+            "team_names": list(dict.fromkeys(t.name for _, _, t in items)),
+            "solved_count": len(solved_by_uid.get(uid, ())),
             "last_submit_at": last.isoformat() if last else None,
             "idle_days": idle,
             "active": idle is not None and idle <= 14,
@@ -1341,26 +1372,15 @@ async def list_all_students(session: AsyncSession = Depends(get_session)) -> lis
 
 
 async def _group_out(session: AsyncSession, g: InterestGroup) -> dict:
-    rows = await session.execute(
-        select(Student.team_id)
-        .join(InterestGroupMember, InterestGroupMember.student_id == Student.id)
-        .where(InterestGroupMember.group_id == g.id, Student.left_team.is_(False), Student.graduated.is_(False))
-    )
-    team_ids = {r[0] for r in rows.all()}
-    from sqlalchemy import func as _func
-
-    member_count = await session.scalar(
-        select(_func.count())
-        .select_from(InterestGroupMember)
-        .join(Student, InterestGroupMember.student_id == Student.id)
-        .where(InterestGroupMember.group_id == g.id, Student.left_team.is_(False), Student.graduated.is_(False))
-    )
+    # 按洛谷 uid 归并：同一账号在多个团队各有一份档案，只算一个人
+    people = await group_service.get_group_students(session, g.id)
+    team_ids = {team.id for p in people for _, team in p["teams"]}
     return {
         "id": g.id,
         "name": g.name,
         "description": g.description,
         "color": g.color,
-        "member_count": int(member_count or 0),
+        "member_count": len(people),
         "team_count": len(team_ids),
         "created_at": g.created_at.isoformat() if g.created_at else None,
     }
@@ -1402,20 +1422,23 @@ async def get_group(
     if not g:
         raise HTTPException(status_code=404, detail="兴趣组不存在")
     out = await _group_out(session, g)
-    triples = await group_service.get_group_students(session, group_id)
+    people = await group_service.get_group_students(session, group_id)
     out["members"] = [
         {
-            "student_id": stu.id,
-            "luogu_uid": stu.luogu_uid,
-            "luogu_name": stu.luogu_name,
-            "name": stu.name or stu.luogu_name,
-            "grade": stu.grade,
-            "class_name": stu.class_name,
-            "graduated": stu.graduated,
-            "luogu_team_id": team.luogu_team_id,
-            "team_name": team.name,
+            "student_id": p["student"].id,
+            "student_ids": p["student_ids"],
+            "luogu_uid": p["uid"],
+            "luogu_name": p["student"].luogu_name,
+            "name": p["student"].name or p["student"].luogu_name,
+            "grade": p["student"].grade,
+            "class_name": p["student"].class_name,
+            "graduated": p["student"].graduated,
+            "luogu_team_id": p["team"].luogu_team_id,
+            "team_name": "、".join(t.name for _, t in p["teams"]),
+            "team_ids": [t.id for _, t in p["teams"]],
+            "team_names": [t.name for _, t in p["teams"]],
         }
-        for stu, _, team in triples
+        for p in people
     ]
     return out
 

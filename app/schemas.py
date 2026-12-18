@@ -211,7 +211,11 @@ class InterestGroupOut(BaseModel):
 
 
 class GroupMemberOut(BaseModel):
-    """兴趣组中的学生档案（含学习状态摘要）。"""
+    """兴趣组选人条目：同一个洛谷账号（uid）只算一个人。
+
+    一个 uid 可能在多个团队各有一条学生档案，这里用代表档案展示，
+    其余档案与团队通过 student_ids / team_ids / team_names 附带。
+    """
 
     student_id: int
     luogu_uid: int
@@ -222,6 +226,9 @@ class GroupMemberOut(BaseModel):
     team_id: int
     luogu_team_id: int
     team_name: str
+    student_ids: list[int] = []
+    team_ids: list[int] = []
+    team_names: list[str] = []
     solved_count: int = 0
     last_submit_at: Optional[datetime] = None
     idle_days: Optional[int] = None

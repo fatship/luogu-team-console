@@ -4,6 +4,10 @@
 - 维护兴趣组成员（跨团队的学生档案）
 - 汇总兴趣组内学生的整体学习状态（做题数、活跃度、难度分布、算法标签、每日趋势、预警）
 所有统计都基于学生档案 (Student) 与提交记录 (Submission)，与真实团队解耦。
+
+同一个洛谷账号（luogu_uid）在两个团队会各有一条学生档案 / 成员行，
+兴趣组按 uid 归并为"一个人"：列表只出现一次，统计聚合该 uid 的全部
+成员行，并用 pid / record_id 去重，避免同一份提交被重复计数。
 """
 
 from __future__ import annotations
@@ -27,10 +31,48 @@ from .profile import build_profile, difficulty_band
 from .status import LABELS as STATUS_LABELS, evaluate_practice_status
 
 
-async def get_group_students(
-    session: AsyncSession, group_id: int
-) -> list[tuple[Student, Member, Team]]:
-    """返回兴趣组内 (学生档案, 成员, 团队) 三元组列表。"""
+def _student_rank(student: Student) -> tuple:
+    """代表档案优先级：手动修正过 > 年级/班级已确认 > 有姓名 > id 小。"""
+    return (
+        bool(student.manual_edited),
+        student.grade != Student.UNKNOWN_GRADE,
+        student.class_name != Student.UNKNOWN_CLASS,
+        bool(student.name),
+        -student.id,
+    )
+
+
+def _best_student(students: list[Student]) -> Student:
+    return max(students, key=_student_rank)
+
+
+async def _active_uid_members(
+    session: AsyncSession, uids: list[int]
+) -> dict[int, list[tuple[Member, Team]]]:
+    """取这些 uid 在所有团队的活动成员行（同一账号 = 同一个人）。"""
+    if not uids:
+        return {}
+    rows = await session.execute(
+        select(Member, Team)
+        .join(Team, Member.team_id == Team.id)
+        .where(
+            Member.luogu_uid.in_(uids),
+            Member.left_team.is_(False),
+            Member.graduated.is_(False),
+        )
+    )
+    out: dict[int, list[tuple[Member, Team]]] = defaultdict(list)
+    for mem, team in rows.all():
+        out[mem.luogu_uid].append((mem, team))
+    return out
+
+
+async def get_group_students(session: AsyncSession, group_id: int) -> list[dict]:
+    """兴趣组成员：按洛谷 uid 归并，每个 uid 一条。
+
+    返回项含代表档案 student/member/team、组内的全部 student_ids、
+    该 uid 在所有团队的活动 member_ids 与 teams。
+    """
     rows = await session.execute(
         select(Student, Member, Team)
         .join(InterestGroupMember, InterestGroupMember.student_id == Student.id)
@@ -42,41 +84,58 @@ async def get_group_students(
         )
         .order_by(Team.luogu_team_id, Student.class_name, Student.name)
     )
-    return [(r[0], r[1], r[2]) for r in rows.all()]
+    by_uid: dict[int, list[tuple[Student, Member, Team]]] = defaultdict(list)
+    for stu, mem, team in rows.all():
+        by_uid[stu.luogu_uid].append((stu, mem, team))
+    if not by_uid:
+        return []
+
+    uid_members = await _active_uid_members(session, list(by_uid))
+    result: list[dict] = []
+    for uid, entries in by_uid.items():
+        rep = _best_student([s for s, _, _ in entries])
+        rep_member = next(m for s, m, _ in entries if s.id == rep.id)
+        rep_team = next(t for s, _, t in entries if s.id == rep.id)
+        active = uid_members.get(uid) or [(rep_member, rep_team)]
+        result.append({
+            "uid": uid,
+            "student": rep,
+            "member": rep_member,
+            "team": rep_team,
+            "member_ids": sorted({m.id for m, _ in active}),
+            "student_ids": [s.id for s, _, _ in entries],
+            "teams": [(m, t) for m, t in active],
+        })
+    return result
 
 
 async def get_group_member_ids(session: AsyncSession, group_id: int) -> list[int]:
-    rows = await session.execute(
-        select(InterestGroupMember.student_id).where(
-            InterestGroupMember.group_id == group_id
-        )
-    )
-    student_ids = [r[0] for r in rows.all()]
-    if not student_ids:
-        return []
-    member_rows = await session.execute(
-        select(Student.id, Student.member_id).where(
-            Student.id.in_(student_ids),
-            Student.left_team.is_(False), Student.graduated.is_(False),
-        )
-    )
-    return [r[1] for r in member_rows.all()]
+    """组内所有学生的成员行 id（按 uid 归并后展开全部团队），兼容旧调用。"""
+    people = await get_group_students(session, group_id)
+    ids: set[int] = set()
+    for p in people:
+        ids.update(p["member_ids"])
+    return sorted(ids)
 
 
 async def replace_group_members(
     session: AsyncSession, group_id: int, student_ids: list[int]
 ) -> int:
-    """用给定的学生档案 id 列表替换兴趣组成员，返回最终成员数。"""
-    # 只保留确实存在的学生档案
-    valid: list[int] = []
+    """用给定的学生档案 id 列表替换兴趣组成员，返回最终人数（按 uid 去重）。
+
+    同一洛谷账号如果在多个团队各有档案，只保留一个，避免重复列人。
+    """
+    valid: list[Student] = []
     if student_ids:
-        rows = await session.execute(
-            select(Student.id).where(Student.id.in_(student_ids))
-        )
-        valid = [r[0] for r in rows.all()]
-    # 去重保序
-    seen = set()
-    valid = [s for s in valid if not (s in seen or seen.add(s))]  # type: ignore
+        students = (
+            await session.scalars(select(Student).where(Student.id.in_(student_ids)))
+        ).all()
+        by_uid: dict[int, Student] = {}
+        for s in students:
+            cur = by_uid.get(s.luogu_uid)
+            if cur is None or _student_rank(s) > _student_rank(cur):
+                by_uid[s.luogu_uid] = s
+        valid = sorted(by_uid.values(), key=lambda s: s.id)
 
     existing = (
         await session.scalars(
@@ -85,23 +144,22 @@ async def replace_group_members(
             )
         )
     ).all()
-    existing_ids = {m.student_id for m in existing}
-    # 删除不再包含的
+    keep_ids = {s.id for s in valid}
     for m in existing:
-        if m.student_id not in valid:
+        if m.student_id not in keep_ids:
             await session.delete(m)
-    # 添加新增的
-    for sid in valid:
-        if sid not in existing_ids:
-            session.add(InterestGroupMember(group_id=group_id, student_id=sid))
+    existing_ids = {m.student_id for m in existing}
+    for s in valid:
+        if s.id not in existing_ids:
+            session.add(InterestGroupMember(group_id=group_id, student_id=s.id))
     await session.flush()
     return len(valid)
 
 
 async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14) -> dict:
-    """兴趣组整体学习状态汇总。"""
-    triples = await get_group_students(session, group_id)
-    if not triples:
+    """兴趣组整体学习状态汇总（同一洛谷账号只算一个人）。"""
+    people = await get_group_students(session, group_id)
+    if not people:
         return {
             "member_count": 0,
             "team_count": 0,
@@ -118,106 +176,99 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
             "status_distribution": {},
         }
 
-    member_ids = [m.id for _, m, _ in triples]
+    all_member_ids = sorted({mid for p in people for mid in p["member_ids"]})
     now = datetime.utcnow()
+    month_start = china_month_start_utc()
 
-    # 每成员已完成题数（去重、AC 或满分）、最后提交时间
+    # uid -> 该人全部提交（跨团队），下面按 pid / record_id 去重
+    subs_by_uid: dict[int, list] = defaultdict(list)
+    if all_member_ids:
+        mid_to_uid = {p["uid"]: p for p in people}
+        member_uid: dict[int, int] = {}
+        for p in people:
+            for mid in p["member_ids"]:
+                member_uid[mid] = p["uid"]
+        sub_rows = (
+            await session.scalars(
+                select(Submission).where(Submission.member_id.in_(all_member_ids))
+            )
+        ).all()
+        for s in sub_rows:
+            uid = member_uid.get(s.member_id)
+            if uid is not None:
+                subs_by_uid[uid].append(s)
+
     solved_map: dict[int, int] = {}
     month_solved_map: dict[int, int] = {}
     last_map: dict[int, datetime] = {}
     last_problem_map: dict[int, datetime] = {}
-    month_start = china_month_start_utc()  # 北京时间自然月，再换算回 UTC 与库内时间比较
-    if member_ids:
-        sc = await session.execute(
-            select(Submission.member_id, func.count(func.distinct(Submission.pid)))
-            .where(
-                Submission.member_id.in_(member_ids),
-                (Submission.score >= 100) | (Submission.status == 12),
-                Submission.pid != "",
-            )
-            .group_by(Submission.member_id)
-        )
-        solved_map = {r[0]: int(r[1]) for r in sc.all()}
+    for uid, subs in subs_by_uid.items():
+        solved_pids = {
+            s.pid for s in subs
+            if s.pid and ((s.score >= 100) or (s.status == 12))
+        }
+        solved_map[uid] = len(solved_pids)
+        month_solved_map[uid] = len({
+            s.pid for s in subs
+            if s.pid and s.submit_time >= month_start
+            and ((s.score >= 100) or (s.status == 12))
+        })
+        for s in subs:
+            t = s.submit_time.replace(tzinfo=None) if s.submit_time and s.submit_time.tzinfo else s.submit_time
+            if t is None:
+                continue
+            if uid not in last_map or t > last_map[uid]:
+                last_map[uid] = t
+            if (
+                s.pid and not s.pid.startswith("U") and not s.pid.startswith("T")
+                and s.is_contest is False and s.contest_id is None
+                and (uid not in last_problem_map or t > last_problem_map[uid])
+            ):
+                last_problem_map[uid] = t
 
-        # 本月（自然月）已完成题数，口径同上
-        ms = await session.execute(
-            select(Submission.member_id, func.count(func.distinct(Submission.pid)))
-            .where(
-                Submission.member_id.in_(member_ids),
-                Submission.submit_time >= month_start,
-                (Submission.score >= 100) | (Submission.status == 12),
-                Submission.pid != "",
-            )
-            .group_by(Submission.member_id)
-        )
-        month_solved_map = {r[0]: int(r[1]) for r in ms.all()}
-
-        ls = await session.execute(
-            select(Submission.member_id, func.max(Submission.submit_time))
-            .where(Submission.member_id.in_(member_ids))
-            .group_by(Submission.member_id)
-        )
-        for r in ls.all():
-            last = r[1]
-            if last:
-                last_map[r[0]] = last.replace(tzinfo=None) if last.tzinfo else last
-
-        # 洛谷官方题库最近一次提交：题号不以 U（用户题）/ T（比赛题）开头，
-        # 且记录不带所属比赛（洛谷提交记录里的 contest 字段，入库标记为 is_contest）
-        lp = await session.execute(
-            select(Submission.member_id, func.max(Submission.submit_time))
-            .where(
-                Submission.member_id.in_(member_ids),
-                Submission.pid != "",
-                ~Submission.pid.startswith("U"),
-                ~Submission.pid.startswith("T"),
-                Submission.is_contest.is_(False),
-                Submission.contest_id.is_(None),
-            )
-            .group_by(Submission.member_id)
-        )
-        for r in lp.all():
-            last = r[1]
-            if last:
-                last_problem_map[r[0]] = last.replace(tzinfo=None) if last.tzinfo else last
-
-    # 成员明细 + 练习状态（只看题库提交，不被比赛 / 私有题库提交干扰）
+    # 成员明细 + 练习状态（只看题库提交）
     members_out = []
     team_counter: Counter = Counter()
     low_active = []
     status_counter: Counter = Counter()
     active_count = 0
-    for stu, mem, team in triples:
-        last = last_map.get(mem.id)
-        idle_days = None
-        if last:
-            idle_days = (now - last).days
-        ps = evaluate_practice_status(last_problem_map.get(mem.id), now)
+    for p in people:
+        uid = p["uid"]
+        stu, mem = p["student"], p["member"]
+        team_names = [t.name for _, t in p["teams"]]
+        team_ids = [t.id for _, t in p["teams"]]
+        luogu_team_ids = [t.luogu_team_id for _, t in p["teams"]]
+        for _, t in p["teams"]:
+            team_counter[(t.luogu_team_id, t.name)] += 1
+
+        last = last_map.get(uid)
+        idle_days = (now - last).days if last else None
+        ps = evaluate_practice_status(last_problem_map.get(uid), now)
         status_counter[ps["label"]] += 1
         if ps["status"] == "active":
             active_count += 1
-        solved = solved_map.get(mem.id, 0)
         name = stu.name or stu.luogu_name
-        team_counter[(team.luogu_team_id, team.name)] += 1
         item = {
             "student_id": stu.id,
-            "luogu_uid": stu.luogu_uid,
+            "student_ids": p["student_ids"],
+            "luogu_uid": uid,
             "luogu_name": stu.luogu_name,
             "name": name,
             "grade": stu.grade,
             "class_name": stu.class_name,
-            "team_id": team.id,
-            "luogu_team_id": team.luogu_team_id,
-            "team_name": team.name,
-            "solved_count": solved,
-            "month_solved_count": month_solved_map.get(mem.id, 0),
+            "team_id": mem.team_id,
+            "luogu_team_id": p["team"].luogu_team_id,
+            "team_name": "、".join(team_names),
+            "team_names": team_names,
+            "team_ids": team_ids,
+            "luogu_team_ids": luogu_team_ids,
+            "solved_count": solved_map.get(uid, 0),
+            "month_solved_count": month_solved_map.get(uid, 0),
             "last_submit_at": last.isoformat() if last else None,
             "last_problem_submit_at": (
-                last_problem_map[mem.id].isoformat()
-                if mem.id in last_problem_map else None
+                last_problem_map[uid].isoformat() if uid in last_problem_map else None
             ),
             "idle_days": idle_days,
-            # 兼容旧字段：基于全部提交，界面已改用练习状态
             "active": idle_days is not None and idle_days <= low_days,
             "practice_status": ps["status"],
             "practice_status_label": ps["label"],
@@ -225,7 +276,6 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
             "reason_group": ps["reason_group"],
         }
         members_out.append(item)
-        # 需关注：消极练习 / 无自主练习（按题库提交判定）
         if ps["status"] in ("passive", "none"):
             low_active.append({**item, "reason": ps["reason"]})
 
@@ -239,33 +289,32 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
         label: status_counter.get(label, 0) for label in STATUS_LABELS.values()
     }
 
-    # 难度分布 + 算法标签（复用画像逻辑，但按组成员聚合）
+    # 难度分布 + 算法标签：同一 uid 的多个成员行合并，build_profile 内部按 pid 去重
     difficulty: Counter = Counter()
     tag_summary: Counter = Counter()
-    for mem in [m for _, m, _ in triples]:
-        prof = await build_profile(session, mem)  # 不传 client，不触发网络补全
+    for p in people:
+        prof = await build_profile(
+            session, p["member"], member_ids=p["member_ids"]
+        )
         difficulty.update(prof.get("difficulty", {}))
         tag_summary.update(prof.get("tags", {}))
 
-    # 每日提交趋势（近90天）
+    # 每日提交趋势（近90天）：同一条提交在两个团队各存一份，按 record_id 去重
     cutoff = now - timedelta(days=90)
-    daily_rows = await session.execute(
-        select(Submission.submit_time)
-        .where(
-            Submission.member_id.in_(member_ids),
-            Submission.submit_time >= cutoff,
-        )
-    )
+    seen_records: set[int] = set()
     daily_cnt: dict[str, int] = {}
-    for r in daily_rows.all():
-        d = to_china(r[0]) or r[0]  # 按北京时间归属自然日
-        key = d.strftime("%Y-%m-%d")
-        daily_cnt[key] = daily_cnt.get(key, 0) + 1
+    total_submissions = 0
+    for uid, subs in subs_by_uid.items():
+        for s in subs:
+            if s.record_id in seen_records:
+                continue
+            seen_records.add(s.record_id)
+            total_submissions += 1
+            if s.submit_time and s.submit_time >= cutoff:
+                d = to_china(s.submit_time) or s.submit_time
+                key = d.strftime("%Y-%m-%d")
+                daily_cnt[key] = daily_cnt.get(key, 0) + 1
     daily = [{"date": k, "count": v} for k, v in sorted(daily_cnt.items())]
-
-    total_sub = await session.scalar(
-        select(func.count()).where(Submission.member_id.in_(member_ids))
-    )
 
     team_distribution = [
         {"luogu_team_id": tid, "team_name": tname, "count": cnt}
@@ -279,7 +328,7 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
         "active_count": active_count,
         "idle_count": len(low_active),
         "status_distribution": status_distribution,
-        "total_submissions": int(total_sub or 0),
+        "total_submissions": total_submissions,
         "team_distribution": team_distribution,
         "members": members_out,
         "difficulty": dict(difficulty),

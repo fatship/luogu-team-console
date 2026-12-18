@@ -102,17 +102,24 @@ async def ensure_tags(
 
 
 async def build_profile(
-    session: AsyncSession, member: Member, client: LuoguClient | None = None
+    session: AsyncSession,
+    member: Member,
+    client: LuoguClient | None = None,
+    member_ids: list[int] | None = None,
 ) -> dict:
-    """统计单个学生的练习画像。
+    """统计一个学生的练习画像。
 
     只统计"已完成"的题目（score>=100 或 status==12 AC），按题目去重取最好成绩。
     若传入 client，则对该生缺失标签的已完成题目做按需补全（通常几道到几十道，很快）。
+
+    member_ids：同一洛谷 uid 在多个团队的成员行。跨团队合并时传入全部行，
+    提交按 pid / record_id 去重，同一个人不会被重复计数。不传则只看 member.id。
     """
+    ids = member_ids or [member.id]
     subs = (
         await session.scalars(
             select(Submission).where(
-                Submission.member_id == member.id,
+                Submission.member_id.in_(ids),
                 (Submission.score >= 100) | (Submission.status == 12),
             )
         )

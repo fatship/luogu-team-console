@@ -850,7 +850,7 @@ async function openGroupModal(groupId = null) {
       $("#groupColor").value = /^#[0-9a-fA-F]{6}$/.test(g.color) ? g.color : "#8b5cf6";
       $("#groupModalTitle").textContent = "编辑兴趣组";
       const detail = await api(`/groups/${groupId}`);
-      _pickSelected = new Set(detail.members.map(m => m.student_id));
+      _pickSelected = new Set((detail.members || []).flatMap(m => m.student_ids || [m.student_id]));
     }
   } else {
     $("#groupId").value = "";
@@ -869,24 +869,41 @@ function renderPicker() {
   const kw = ($("#studentPickerSearch").value || "").trim().toLowerCase();
   const team = $("#studentPickerTeam").value;
   const box = $("#studentPicker");
+  // 后端已按洛谷 uid 合并：同一账号只出现一条，团队筛选看 team_ids
   const rows = _roster.filter(s => {
-    if (team && String(s.luogu_team_id) !== team && s.luogu_team_id !== Number(team)) return false;
-    if (kw && !`${s.name} ${s.luogu_name} ${s.grade || ""} ${s.class_name}`.toLowerCase().includes(kw)) return false;
+    const teams = s.team_ids || [s.luogu_team_id];
+    if (team && !teams.some(t => String(t) === team || t === Number(team))) return false;
+    if (kw && !`${s.name} ${s.luogu_name} ${s.grade || ""} ${s.class_name} ${(s.team_names || []).join(" ")}`.toLowerCase().includes(kw)) return false;
     return true;
   });
   if (!rows.length) { box.innerHTML = `<div class="hint">没有符合筛选条件的学生。</div>`; }
   else {
-    box.innerHTML = rows.map(s => `
-      <label class="pick-item ${_pickSelected.has(s.student_id) ? 'checked' : ''}">
-        <input type="checkbox" value="${s.student_id}" ${_pickSelected.has(s.student_id) ? 'checked' : ''}
-          onchange="togglePick(${s.student_id}, this.checked)" />
+    box.innerHTML = rows.map(s => {
+      const picked = (s.student_ids || [s.student_id]).some(id => _pickSelected.has(id));
+      const multi = (s.team_names || []).length > 1;
+      return `
+      <label class="pick-item ${picked ? 'checked' : ''}">
+        <input type="checkbox" value="${s.student_id}" data-uid="${s.luogu_uid}" ${picked ? 'checked' : ''}
+          onchange="togglePickPerson(${s.luogu_uid}, this.checked)" />
         <span class="pick-name">${esc(s.name)}</span>
         <span class="pick-meta">${esc(s.luogu_name)} · ${esc(s.grade || "待确定")} ${esc(s.class_name)}</span>
-        <span class="pick-team">${esc(s.team_name)}</span>
+        <span class="pick-team">${esc(s.team_name)}${multi ? ` <span class="hint-inline">${(s.team_names || []).length}个团队</span>` : ''}</span>
         <span class="pick-solved">${s.solved_count} 题</span>
-      </label>`).join("");
+      </label>`;
+    }).join("");
   }
   updatePickCount();
+}
+
+// 勾选按洛谷 uid：同一账号的多个档案 id 一起记录，保存时后端仍按 uid 去重
+function togglePickPerson(uid, checked) {
+  const person = _roster.find(s => s.luogu_uid === uid);
+  if (!person) return;
+  const ids = person.student_ids || [person.student_id];
+  ids.forEach(id => checked ? _pickSelected.add(id) : _pickSelected.delete(id));
+  updatePickCount();
+  const item = document.querySelector(`.pick-item input[data-uid="${uid}"]`)?.closest('.pick-item');
+  if (item) item.classList.toggle("checked", checked);
 }
 
 function togglePick(sid, checked) {
@@ -900,7 +917,8 @@ function updatePickCount() { $("#groupPickCount").textContent = `已选 ${_pickS
 
 function selectAllVisible() {
   document.querySelectorAll("#studentPicker .pick-item input[type=checkbox]").forEach(cb => {
-    _pickSelected.add(Number(cb.value)); cb.checked = true; cb.closest('.pick-item').classList.add('checked');
+    togglePickPerson(Number(cb.dataset.uid || cb.value), true);
+    cb.checked = true; cb.closest('.pick-item').classList.add('checked');
   });
   updatePickCount();
 }
@@ -1020,6 +1038,7 @@ function renderGroupLearn(d) {
       <div class="pstat"><div class="num" style="color:var(--danger)">${d.idle_count}</div><div class="lbl">需关注</div></div>
     </div>
     <div class="filter-row" style="margin-top:10px">${teamDist || '<span class="hint">尚无成员</span>'}
+      <span class="hint-inline" title="同一洛谷账号只算一个人；跨团队的学生会在其所属的每个团队中各计一次，因此各团队人数之和可能大于组内总人数">团队分布说明 ⓘ</span>
       <span class="hint-inline" title="只看题库提交：≤14天积极；15-30天待提升；31-89天消极练习；≥90天或从未有题库提交为无自主练习">练习状态：</span>${statusRow}</div>
     <div class="grid-2 profile-grid">
       <div class="pbox"><h4>难度分布</h4>${diffBars}</div>
