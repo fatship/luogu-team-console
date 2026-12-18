@@ -42,6 +42,7 @@ async def team_context_middleware(request: Request, call_next):
 
 _PUBLIC_PATHS = {
     "/login",
+    "/student/login",
     "/admin/login",
     "/api/auth/login",
     "/api/student/login",
@@ -148,6 +149,12 @@ async def login_page() -> FileResponse:
 
 @app.get("/admin/login")
 async def admin_login_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "login.html")
+
+
+@app.get("/student/login")
+async def student_login_page() -> FileResponse:
+    """学生登录页（与 /login 同一页面，默认显示学生表单）。"""
     return FileResponse(STATIC_DIR / "login.html")
 
 
