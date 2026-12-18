@@ -162,6 +162,116 @@ async def _ingest_record(
     return submit_time
 
 
+async def _upsert_problems_batch(
+    session: AsyncSession, info: dict[str, tuple[str, int | None]]
+) -> None:
+    """批量补题：一次查库，缺失的建档，已有的补标题 / 难度。"""
+    if not info:
+        return
+    pids = list(info)
+    problems = {
+        p.pid: p
+        for p in (await session.scalars(select(Problem).where(Problem.pid.in_(pids)))).all()
+    }
+    for pid, (title, difficulty) in info.items():
+        p = problems.get(pid)
+        if p is None:
+            session.add(Problem(pid=pid, title=title, difficulty=difficulty))
+            continue
+        if title and not p.title:
+            p.title = title
+        if difficulty is not None:
+            p.difficulty = difficulty
+
+
+async def _ingest_records_batch(
+    session: AsyncSession,
+    member: Member,
+    records: list[dict],
+    known_ids: set[int],
+) -> None:
+    """批量入库提交：一次查出已有行，内存比对后新增/更新，由调用方统一 commit。
+
+    与逐条 _ingest_record 的结果完全一致，但避免每条一次 SELECT + 每次 UPDATE。
+    """
+    if not records:
+        return
+
+    rids = [int(r["id"]) for r in records if r.get("id") is not None]
+    existing: dict[int, Submission] = {}
+    if rids:
+        existing = {
+            s.record_id: s
+            for s in (
+                await session.scalars(
+                    select(Submission).where(
+                        Submission.member_id == member.id,
+                        Submission.record_id.in_(rids),
+                    )
+                )
+            ).all()
+        }
+
+    # 题目信息按 pid 聚合（同一批内多条提交可能指向同一题）
+    problem_info: dict[str, tuple[str, int | None]] = {}
+    for rec in records:
+        problem = rec.get("problem") or {}
+        pid = problem.get("pid") or rec.get("pid") or ""
+        if not pid:
+            continue
+        title = problem.get("name") or problem.get("title") or ""
+        difficulty = problem.get("difficulty")
+        prev_title, prev_diff = problem_info.get(pid, ("", None))
+        problem_info[pid] = (
+            prev_title or title,
+            difficulty if difficulty is not None else prev_diff,
+        )
+    await _upsert_problems_batch(session, problem_info)
+
+    for rec in records:
+        rid = rec.get("id")
+        if rid is None:
+            continue
+        submit_time = _ts(rec.get("submitTime") or rec.get("time"))
+        if submit_time is None:
+            continue
+        problem = rec.get("problem") or {}
+        pid = problem.get("pid") or rec.get("pid") or ""
+        is_contest = bool(rec.get("contest"))
+        score = int(rec.get("score") or 0)
+        status = int(rec.get("status") or 0)
+        status_text = LuoguClient.status_text(status)
+        language = str(rec.get("language") or "")
+
+        sub = existing.get(int(rid))
+        if sub is None:
+            session.add(
+                Submission(
+                    member_id=member.id,
+                    record_id=int(rid),
+                    pid=pid,
+                    score=score,
+                    status=status,
+                    status_text=status_text,
+                    language=language,
+                    submit_time=submit_time,
+                    is_contest=is_contest,
+                    contest_id=None,
+                )
+            )
+            known_ids.add(int(rid))
+        else:
+            # 字段有变化才赋值，避免无谓 UPDATE
+            if sub.score != score:
+                sub.score = score
+            if sub.status != status:
+                sub.status = status
+            if sub.status_text != status_text:
+                sub.status_text = status_text
+            if sub.is_contest != is_contest:
+                sub.is_contest = is_contest
+
+
 async def sync_member_submissions(
     client: LuoguClient,
     session: AsyncSession,
@@ -170,11 +280,28 @@ async def sync_member_submissions(
 ) -> int:
     """拉取某成员的近期提交记录（按 uid），入库并更新最后提交时间。
 
+    增量优化：
+    1. 已入库 record_id 一次性预载；洛谷按时间倒序返回，某一页全是旧记录时
+       后面的页只会更旧，立即停止翻页（多数学生第 1 页即可结束）。
+    2. 新记录批量补题、批量 upsert，全程一次 commit。
+
     单页请求失败（超时/限流）只跳过该页，不影响已拿到的数据与后续成员。
     """
     now = datetime.now(timezone.utc)
-    synced = 0
+    fetched = 0
     last_submit: datetime | None = None
+    new_records: list[dict] = []
+    seen_ids: set[int] = set()
+
+    # 一次查出该成员已有记录的 id，作为增量判断依据
+    known_ids: set[int] = set(
+        (
+            await session.scalars(
+                select(Submission.record_id).where(Submission.member_id == member.id)
+            )
+        ).all()
+    )
+
     for page in range(1, limit_pages + 1):
         try:
             data = await client.get_record_list(uid=member.luogu_uid, page=page)
@@ -184,19 +311,38 @@ async def sync_member_submissions(
         result = records.get("result") or []
         if not result:
             break
+
+        page_has_new = False
         for rec in result:
-            st = await _ingest_record(session, member, rec, None)
+            rid = rec.get("id")
+            if rid is None:
+                continue
+            rid = int(rid)
+            if rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+            fetched += 1
+            st = _ts(rec.get("submitTime") or rec.get("time"))
             if st and (last_submit is None or st > last_submit):
                 last_submit = st
-            synced += 1
-        if len(result) < 20:
+            if rid in known_ids:
+                continue
+            known_ids.add(rid)
+            new_records.append(rec)
+            page_has_new = True
+
+        # 整页都是旧记录：后续页更旧，无需再请求
+        if not page_has_new or len(result) < 20:
             break
+
+    await _ingest_records_batch(session, member, new_records, known_ids)
+
     # 只要拿到过数据就更新提交时间；整批失败时保留原值，不误判为"从未提交"
-    if synced:
+    if fetched:
         member.last_submit_at = last_submit
     member.last_sync_at = now
     await session.commit()
-    return synced
+    return fetched
 
 
 async def sync_contest(
