@@ -1048,14 +1048,14 @@ function renderGroupLearn(d) {
       <div id="groupDailyChart" class="chart-box"></div></div>
     <div class="pbox" style="margin-top:14px"><h4>组内学生明细</h4>
       <div class="table-wrap"><table class="student-table">
-        <thead><tr><th>姓名</th><th>年级/班级</th><th>所属团队</th><th>已解题</th><th>本月已解题</th><th>最近提交</th><th>题库最近提交</th><th>状态</th></tr></thead>
+        <thead><tr><th>姓名</th><th>年级/班级</th><th>所属团队</th><th>已解题</th><th>本月已解题</th><th title="全部提交：含私有题库（U/T 开头）与比赛提交，取最近一次">最近提交 ⓘ</th><th title="仅洛谷官方题库：排除 U/T 私有题与比赛提交，练习状态按此列判定">题库最近提交 ⓘ</th><th>状态</th></tr></thead>
         <tbody>${d.members.map(m => `<tr>
           <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
           <td>${esc(m.grade || "待确定")} · ${esc(m.class_name)}</td>
           <td>${esc(m.team_name)}</td>
           <td><b>${m.solved_count}</b></td>
           <td><b>${m.month_solved_count ?? 0}</b></td>
-          <td class="sub">${m.last_submit_at ? fmtTime(m.last_submit_at).slice(0,10) : '从未提交'}</td>
+          <td class="sub">${m.last_submit_at ? fmtTime(m.last_submit_at) : '从未提交'}</td>
           <td class="sub">${m.last_problem_submit_at ? fmtTime(m.last_problem_submit_at) : '从未提交'}</td>
           <td><span class="tag ${labelClass[m.practice_status_label] || 'warning'}">${esc(m.practice_status_label || '待确定')}</span></td>
         </tr>`).join("")}</tbody>
