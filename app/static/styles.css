@@ -562,6 +562,27 @@ button.danger { background: var(--danger); }
 .cal-legend-item { display: inline-flex; align-items: center; gap: 5px; }
 .cal-legend-item i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 
+.pager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 2px 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.app-footer {
+  max-width: 1280px;
+  margin: 18px auto 28px;
+  padding: 0 20px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.app-footer b { color: var(--ink); font-weight: 500; }
+
 @media (max-width: 800px) {
   .notice-grid { grid-template-columns: 1fr; }
   .cards { grid-template-columns: repeat(2, 1fr); }

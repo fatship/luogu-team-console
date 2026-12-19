@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import DEFAULT_TEAM_ID, LUOGU_TEAM_IDS
 from ..db import async_session
+from ..version import APP_UPDATED_AT, APP_VERSION
 from ..luogu.client import LuoguClient, LuoguAuthError
 from ..models import (
     Alert,
@@ -1646,3 +1647,9 @@ async def sync_group_contests(
         return MessageOut(ok=False, message=f"同步失败：{e}")
     finally:
         await client.close()
+
+
+@router.get("/version")
+async def get_version() -> dict:
+    """前端页脚展示用的版本号与更新日期（需登录）。"""
+    return {"version": APP_VERSION, "updated_at": APP_UPDATED_AT}

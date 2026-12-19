@@ -1,4 +1,7 @@
+from typing import Callable
+
 from sqlalchemy import inspect, text
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from .config import DATABASE_URL
@@ -102,6 +105,88 @@ def _migrate_submission_unique(conn) -> None:
         )
 
 
+def _ensure_schema_migrations(conn) -> None:
+    """记录已执行过的迁移版本，保证重复启动、跨版本升级结果一致。"""
+    conn.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS schema_migrations ("
+            "version VARCHAR(50) NOT NULL PRIMARY KEY, "
+            "applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+        )
+    )
+
+
+def _applied_versions(conn) -> set[str]:
+    return {
+        row[0]
+        for row in conn.execute(text("SELECT version FROM schema_migrations")).fetchall()
+    }
+
+
+# 迁移注册表：按版本顺序执行，每个版本只执行一次。
+# 新增迁移时在这里追加 (版本号, 迁移函数)；已发布版本的实现不要再改动。
+_MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
+    (
+        "v0.2.1",
+        lambda c: _ensure_column(
+            c, "members", "left_team",
+            "ALTER TABLE members ADD COLUMN left_team BOOLEAN NOT NULL DEFAULT 0",
+        ),
+    ),
+    (
+        "v0.2.2",
+        lambda c: _ensure_column(
+            c, "students", "left_team",
+            "ALTER TABLE students ADD COLUMN left_team BOOLEAN NOT NULL DEFAULT 0",
+        ),
+    ),
+    (
+        "v0.3.1",
+        lambda c: _ensure_column(
+            c, "members", "graduated",
+            "ALTER TABLE members ADD COLUMN graduated BOOLEAN NOT NULL DEFAULT 0",
+        ),
+    ),
+    (
+        "v0.3.2",
+        lambda c: _ensure_column(
+            c, "students", "graduated",
+            "ALTER TABLE students ADD COLUMN graduated BOOLEAN NOT NULL DEFAULT 0",
+        ),
+    ),
+    (
+        "v0.3.3",
+        lambda c: _ensure_column(
+            c, "students", "grade",
+            "ALTER TABLE students ADD COLUMN grade VARCHAR(50) NOT NULL DEFAULT '待确定'",
+        ),
+    ),
+    (
+        "v0.3.4",
+        lambda c: _ensure_column(
+            c, "teams", "last_upgrade_at",
+            "ALTER TABLE teams ADD COLUMN last_upgrade_at DATETIME",
+        ),
+    ),
+    ("v0.4.1", _migrate_grade_class),
+    ("v0.6.1", _migrate_submission_unique),
+]
+
+
+def _run_migrations(conn) -> None:
+    """执行尚未执行过的迁移，并把版本号写入 schema_migrations。"""
+    _ensure_schema_migrations(conn)
+    applied = _applied_versions(conn)
+    for version, migrate in _MIGRATIONS:
+        if version in applied:
+            continue
+        migrate(conn)
+        conn.execute(
+            text("INSERT INTO schema_migrations (version) VALUES (:version)"),
+            {"version": version},
+        )
+
+
 def _ensure_default_admin(conn) -> None:
     """首次启动时创建默认管理员（账号密码见 ADMIN_USERNAME / ADMIN_PASSWORD）。"""
     from .services.auth import ensure_default_admin
@@ -110,52 +195,15 @@ def _ensure_default_admin(conn) -> None:
 
 
 async def init_db() -> None:
-    """创建所有数据表（幂等）+ 补齐新增列 + 迁移旧数据。"""
+    """建表 + 按版本执行尚未跑过的迁移 + 确保默认管理员存在。
+
+    迁移版本记录在 schema_migrations 表，重复启动或跨版本升级都只会执行
+    尚未执行过的版本；每个迁移本身也保持幂等。
+    """
     from . import models  # noqa: F401 确保模型已注册
 
     async with engine.begin() as conn:
         await conn.run_sync(models.Base.metadata.create_all)
-        # v0.2 迁移：退队名单字段（老库无此列）
-        await conn.run_sync(
-            lambda c: _ensure_column(
-                c, "members", "left_team",
-                "ALTER TABLE members ADD COLUMN left_team BOOLEAN NOT NULL DEFAULT 0",
-            )
-        )
-        await conn.run_sync(
-            lambda c: _ensure_column(
-                c, "students", "left_team",
-                "ALTER TABLE students ADD COLUMN left_team BOOLEAN NOT NULL DEFAULT 0",
-            )
-        )
-        # v0.3 迁移：年级 / 班级拆分 + 毕业状态
-        await conn.run_sync(
-            lambda c: _ensure_column(
-                c, "members", "graduated",
-                "ALTER TABLE members ADD COLUMN graduated BOOLEAN NOT NULL DEFAULT 0",
-            )
-        )
-        await conn.run_sync(
-            lambda c: _ensure_column(
-                c, "students", "graduated",
-                "ALTER TABLE students ADD COLUMN graduated BOOLEAN NOT NULL DEFAULT 0",
-            )
-        )
-        await conn.run_sync(
-            lambda c: _ensure_column(
-                c, "students", "grade",
-                "ALTER TABLE students ADD COLUMN grade VARCHAR(50) NOT NULL DEFAULT '待确定'",
-            )
-        )
-        await conn.run_sync(
-            lambda c: _ensure_column(
-                c, "teams", "last_upgrade_at",
-                "ALTER TABLE teams ADD COLUMN last_upgrade_at DATETIME",
-            )
-        )
+        await conn.run_sync(_run_migrations)
         # 默认管理员账号（仅首次创建，之后不再覆盖改过的密码）
         await conn.run_sync(_ensure_default_admin)
-        # 旧库里 class_name 存的是"五年级7班"这类混合文本，拆分回写
-        await conn.run_sync(_migrate_grade_class)
-        # v0.6 迁移：submissions 唯一约束改为 (member_id, record_id)
-        await conn.run_sync(_migrate_submission_unique)

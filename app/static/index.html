@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=18" />
+  <link rel="stylesheet" href="/assets/styles.css?v=19" />
 </head>
 <body>
   <header class="topbar">
@@ -148,6 +148,12 @@
             <option value="30">30 天内</option>
             <option value="90">90 天以上未提交</option>
           </select>
+          <label>每页：</label>
+          <select id="studentPageSize">
+            <option value="20">20 条</option>
+            <option value="50" selected>50 条</option>
+            <option value="100">100 条</option>
+          </select>
           <span class="hint-inline" id="filterCount"></span>
         </div>
         <div class="table-wrap">
@@ -161,10 +167,11 @@
             <tbody id="studentsBody"></tbody>
           </table>
         </div>
+        <div class="pager" id="studentPager"></div>
         <div class="hint">姓名/年级/班级从洛谷团队备注解析；识别不到的字段标为「待确定」，点「编辑」修正后同步不再覆盖。「完成题数」可按累计 / 近30天 / 近180天筛选（AC 或满分，按题目去重）；「本月已解题」按北京时间自然月统计（与兴趣组口径一致），学生列表默认按本月解题数从多到少排列；「最近活跃」指最近一次洛谷官方题库提交（排除 U/T 私有题库与比赛提交），并按积极 / 待提升 / 消极练习 / 无自主练习四档着色，点表头可切换排序，顶部「最近活跃」可按天数筛选；「同步团队备注/姓名」从洛谷拉取最新备注并智能重解析姓名（手动修正过的姓名不覆盖；已确认的年级、班级不覆盖，只有「待确定」字段会用备注补全）；每行「更新提交」只更新该学生的近期提交记录；「重置密码」会把学生密码恢复为洛谷用户名，并强制其下次登录修改密码、确认班级。「名单」切到退队名单后可将学生恢复计入统计（该视图仅按累计题数筛选）。9 月可一键升级：一年级→…→六年级→初一→…→高三→毕业（毕业及退队学生不计入统计）。</div>
       </section>
-      <section class="panel">
-        <h2>洛谷团队成员 <button class="mini" id="refreshMembers">刷新</button></h2>
+      <section class="panel hidden" id="rawMembersPanel">
+        <h2>洛谷团队成员 <button class="mini" id="toggleRawMembers" type="button" onclick="toggleRawMembers()">显示</button> <button class="mini" id="refreshMembers">刷新</button></h2>
         <div id="members" class="list"></div>
       </section>
     </section>
@@ -419,7 +426,12 @@
     </div>
   </div>
 
+  <footer class="app-footer">
+    <span>版本 <b id="appVersion">…</b></span>
+    <span>更新日期 <b id="appUpdated">…</b></span>
+  </footer>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=18"></script>
+  <script src="/assets/app.js?v=19"></script>
 </body>
 </html>

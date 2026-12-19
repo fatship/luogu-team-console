@@ -82,10 +82,11 @@
 luogu-coach-workbench/
 ├── .env.example          # 配置样例（复制为 .env 后填写）
 ├── requirements.txt
+├── deploy.sh             # 服务器一键升级（备份/校验/拉版本/重启/回滚提示）
 ├── README.md
 └── app/
     ├── config.py         # 配置（多团队 LUOGU_TEAM_IDS / 云端 DATABASE_URL）
-    ├── db.py             # SQLAlchemy 异步引擎
+    ├── db.py             # 异步引擎 + 按版本执行的迁移（schema_migrations）
     ├── models.py         # 领域模型（含 InterestGroup / InterestGroupMember 兴趣组）
     ├── schemas.py        # Pydantic 接口模型
     ├── luogu/
@@ -206,6 +207,48 @@ luogu-coach-workbench/
 - 洛谷 `/record/list` 必须用 `x-lentille-request: content-only` header 才返回 JSON；`_contentOnly` 参数会返回 HTML。
 - 按用户过滤的参数名是 **`user`**（不是 `uid`）——用 `uid` 会被忽略，返回默认记录流导致数据错乱。
 - 团队成员备注在 `realName` 字段；题目标题在记录的 `problem.name`，题目详情的核心字段在 `problem` 子对象、标签是数字 ID 列表（用 `/_lfe/tags` 映射为名称）。
+
+## 部署后升级与回滚
+
+升级成本很低：单进程 FastAPI + SQLite 单文件 + GitHub 托管，数据库迁移在启动时自动执行。生产环境统一走 `deploy.sh`，不要手工东改一处西改一处。
+
+### 标准升级流程
+
+```bash
+cd /opt/luogu-team-console
+./deploy.sh              # 升级到 origin/main
+./deploy.sh v1.2.0       # 或升级到指定 tag
+```
+
+脚本依次完成：备份 `coach.db` 与 `.env` → 校验 `.env` 配置项是否齐全 → 拉取目标版本 → `pip install -r requirements.txt` → 自动刷新静态资源 `?v=` 版本号破缓存 → 重启 systemd → 请求 `/login` 做健康检查。任一步失败都会停止并打印回滚命令。
+
+### 数据库迁移怎么管
+
+- `app/db.py` 维护了 `_MIGRATIONS` 注册表（如 `v0.6.1` 改提交唯一约束），启动时按版本顺序执行尚未执行过的迁移，并把版本号写入 `schema_migrations` 表。
+- 老数据库第一次升级时会补记所有已发布版本；由于每个迁移本身都幂等，重跑不会破坏数据。
+- 以后改了表结构：在 `app/db.py` 追加一项 `("vX.Y.Z", 迁移函数)`，不要改已发布版本的实现，然后打新 tag 发布。
+
+### 回滚
+
+```bash
+cd /opt/luogu-team-console
+git checkout <上一个 tag 或提交>
+cp backups/coach-preupgrade-YYYY-MM-DD-HHMM.db coach.db   # 如需恢复数据库
+sudo systemctl restart luogu-console
+```
+
+回滚后 `schema_migrations` 里可能残留比当前代码更新的版本号。由于迁移注册表按版本查表跳过，通常不影响运行；若要从旧版本重新应用某个迁移，先删掉 `schema_migrations` 中对应版本行即可。
+
+### 发版检查清单（开发侧）
+
+1. 改了数据库结构 → 在 `app/db.py` 追加迁移版本。
+2. 更新 `app/version.py` 的 `APP_VERSION` / `APP_UPDATED_AT`：小修改或 bug 修复升补丁位（如 `v0.7.1` → `v0.7.2`），较大功能变动升次版本（如 `v0.8.0`）；更新日期同步改成当天。页脚会自动显示。
+3. 改了 `app/static/` 下的 CSS/JS → 不用手动改 `?v=`，`deploy.sh` 会自动换。
+4. 新增了配置项 → 同步更新 `.env.example`，否则升级会被配置校验拦住。
+5. 改完在 GitHub 打 tag（如 `v1.2.0`）并推送：`git tag v1.2.0 && git push origin v1.2.0`。
+6. 服务器执行 `./deploy.sh v1.2.0`，看健康检查输出。
+
+> 当前规模不建议上 Docker：容器构建、volume、网络配置反而会增加升级复杂度。等有多人协作或多实例需求时再评估。
 
 ## 切换到云端数据库
 

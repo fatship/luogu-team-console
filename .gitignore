@@ -14,6 +14,9 @@ __pycache__/
 .venv/
 venv/
 
+# 升级备份（含真实学生数据，不入库）
+backups/
+
 # 临时文件 / 日志 / 截图
 *.log
 .tmp_verify/

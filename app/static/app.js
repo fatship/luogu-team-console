@@ -72,6 +72,14 @@ function fmtTime(dt) {
   if (Number.isNaN(d.getTime())) return raw;
   return d.toLocaleString("zh-CN", { hour12: false });
 }
+function fmtDate(dt) {
+  if (!dt) return "—";
+  const raw = String(dt);
+  const iso = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw + "Z";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return raw;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -259,6 +267,7 @@ let _students = [];
 let _retiredStudents = [];
 let _classes = [];
 let _activeSort = null; // null | "desc" | "asc"，按「最近活跃」排序
+let _studentPage = 1;   // 学生档案表当前页
 
 const PRACTICE_TAG = {
   active: ["ok", "积极"],
@@ -332,6 +341,22 @@ async function renderStudents() {
     const bv = retired ? (b.solved_count ?? 0) : (b.solved_month ?? 0);
     return bv - av || String(a.name || "").localeCompare(String(b.name || ""), "zh-CN");
   });
+  const pageSize = Number($("#studentPageSize")?.value) || 50;
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  if (_studentPage > totalPages) _studentPage = totalPages;
+  const pageRows = rows.slice((_studentPage - 1) * pageSize, _studentPage * pageSize);
+  const pager = $("#studentPager");
+  if (pager) {
+    if (totalPages <= 1) {
+      pager.innerHTML = `共 ${rows.length} 人 · 每页 ${pageSize} 条`;
+    } else {
+      pager.innerHTML = `共 ${rows.length} 人 · 每页 ${pageSize} 条 · 第 ${_studentPage}/${totalPages} 页
+        <button class="mini" type="button" onclick="goStudentPage(1)" ${_studentPage === 1 ? "disabled" : ""}>首页</button>
+        <button class="mini" type="button" onclick="goStudentPage(${_studentPage - 1})" ${_studentPage === 1 ? "disabled" : ""}>上一页</button>
+        <button class="mini" type="button" onclick="goStudentPage(${_studentPage + 1})" ${_studentPage === totalPages ? "disabled" : ""}>下一页</button>
+        <button class="mini" type="button" onclick="goStudentPage(${totalPages})" ${_studentPage === totalPages ? "disabled" : ""}>末页</button>`;
+    }
+  }
   const activeHeader = $("#activeHeader");
   if (activeHeader) {
     activeHeader.textContent = _activeSort === "desc" ? "最近活跃 ↓"
@@ -340,10 +365,10 @@ async function renderStudents() {
   }
   $("#solvedHeader").textContent = retired ? "已解题" :
     (window === "30" ? "近30天完成" : window === "180" ? "近180天完成" : "已解题");
-  $("#filterCount").textContent = `显示 ${rows.length} / ${source.length} 人（${retired ? "退队名单" : activeLabel()}）`;
+  $("#filterCount").textContent = `显示 ${rows.length} / ${source.length} 人（${retired ? "退队名单" : activeLabel()}）· 每页 ${pageSize} 条`;
   const body = $("#studentsBody");
-  if (!rows.length) { body.innerHTML = `<tr><td colspan="10" class="hint">没有符合条件的学生。</td></tr>`; return; }
-  body.innerHTML = rows.map(s => {
+  if (!pageRows.length) { body.innerHTML = `<tr><td colspan="10" class="hint">没有符合条件的学生。</td></tr>`; return; }
+  body.innerHTML = pageRows.map(s => {
     const gradeTag = !s.grade || s.grade === "待确定"
       ? `<span class="tag warning">待确定</span>` : `<span class="tag">${esc(s.grade)}</span>`;
     const clsTag = s.class_name === "待确定"
@@ -363,14 +388,41 @@ async function renderStudents() {
       <td class="sub">${esc(s.remark || "—")}</td>
       <td>${retired ? (s.solved_count ?? 0) : solvedOf(s, window)}</td>
       <td>${retired ? "—" : (s.solved_month ?? 0)}</td>
-      <td class="sub">${fmtTime(s.last_submit_at)}</td>
+      <td class="sub" title="${esc(fmtTime(s.last_submit_at))}">${fmtDate(s.last_submit_at)}</td>
       <td class="sub">${retired ? "—" : activeCellOf(s)}</td>
       <td>${actions}</td>
     </tr>`;
   }).join("");
 }
 
+function goStudentPage(n) {
+  _studentPage = Math.max(1, Number(n) || 1);
+  renderStudents();
+}
+
+function onStudentFilterChange() {
+  _studentPage = 1;
+  renderStudents();
+}
+
+function toggleRawMembers() {
+  const panel = $("#rawMembersPanel");
+  const btn = $("#toggleRawMembers");
+  if (!panel || !btn) return;
+  const hidden = panel.classList.toggle("hidden");
+  btn.textContent = hidden ? "显示" : "隐藏";
+}
+
+async function loadVersion() {
+  try {
+    const v = await api("/version");
+    if (v && v.version) $("#appVersion").textContent = v.version;
+    if (v && v.updated_at) $("#appUpdated").textContent = v.updated_at;
+  } catch (_) { /* 页脚信息非关键，失败时保留默认占位 */ }
+}
+
 async function loadStudents() {
+  _studentPage = 1;
   const [list, retired, classes, dash] = await Promise.all([
     api("/students"), api("/retired"), api("/students/classes"), api("/dashboard"),
   ]);
@@ -1286,14 +1338,15 @@ function bindOps() {
 
 // ================= 初始化 =================
 function bindCommon() {
-  $("#studentScope").addEventListener("change", renderStudents);
-  $("#gradeFilter").addEventListener("change", renderStudents);
-  $("#classFilter").addEventListener("change", renderStudents);
-  $("#solvedWindow").addEventListener("change", renderStudents);
-  $("#solvedMin").addEventListener("input", renderStudents);
-  $("#solvedMax").addEventListener("input", renderStudents);
-  $("#studentSearch").addEventListener("input", renderStudents);
-  $("#activeFilter").addEventListener("change", renderStudents);
+  $("#studentScope").addEventListener("change", onStudentFilterChange);
+  $("#gradeFilter").addEventListener("change", onStudentFilterChange);
+  $("#classFilter").addEventListener("change", onStudentFilterChange);
+  $("#solvedWindow").addEventListener("change", onStudentFilterChange);
+  $("#solvedMin").addEventListener("input", onStudentFilterChange);
+  $("#solvedMax").addEventListener("input", onStudentFilterChange);
+  $("#studentSearch").addEventListener("input", onStudentFilterChange);
+  $("#activeFilter").addEventListener("change", onStudentFilterChange);
+  $("#studentPageSize").addEventListener("change", onStudentFilterChange);
   $("#activeHeader").addEventListener("click", () => {
     _activeSort = _activeSort === "desc" ? "asc" : _activeSort === "asc" ? null : "desc";
     renderStudents();
@@ -1360,6 +1413,7 @@ bindCommon();
 // 先加载团队列表与团队选择器，再打开默认页，保证首个请求就带上正确的 team_id
 (async function init() {
   await loadAdminInfo();
+  await loadVersion();
   await loadTeamSwitcher();
   const hash = location.hash.replace("#", "");
   const [page, query] = hash.split("?");
