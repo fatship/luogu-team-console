@@ -85,7 +85,30 @@ async def current_account(
     return account
 
 
+async def _uid_of(session: AsyncSession, account: StudentAccount) -> int:
+    """学生账号的唯一身份是洛谷 uid，兼容尚未迁移的旧账号。"""
+    uid = int(getattr(account, "luogu_uid", 0) or 0)
+    if uid:
+        return uid
+    student = await session.get(Student, account.student_id)
+    return int(student.luogu_uid or 0) if student else 0
+
+
 async def _student_of(session: AsyncSession, account: StudentAccount) -> Student:
+    """取该 uid 的代表档案（展示用）；成果类数据一律按 uid 查询。"""
+    uid = await _uid_of(session, account)
+    if uid:
+        rows = (
+            await session.scalars(
+                select(Student).where(
+                    Student.luogu_uid == uid,
+                    Student.left_team.is_(False),
+                    Student.graduated.is_(False),
+                )
+            )
+        ).all()
+        if rows:
+            return min(rows, key=lambda s: s.id)
     student = await session.scalar(select(Student).where(Student.id == account.student_id))
     if student is None:
         raise HTTPException(status_code=404, detail="学生档案不存在，请联系管理员")
@@ -202,10 +225,19 @@ async def student_setup(
         raise HTTPException(status_code=400, detail="请填写班级")
 
     student = await _student_of(session, account)
-    student.name = (payload.name or "").strip() or student.name
-    student.grade = grade
-    student.class_name = cls if cls.endswith("班") else cls + "班"
-    student.manual_edited = True
+    uid = await _uid_of(session, account)
+    name = (payload.name or "").strip() or student.name
+    class_name = cls if cls.endswith("班") else cls + "班"
+    # 姓名/年级/班级属于"人"，同一 uid 的所有团队档案同步更新。
+    students = (
+        (await session.scalars(select(Student).where(Student.luogu_uid == uid))).all()
+        if uid else [student]
+    )
+    for s in students:
+        s.name = name
+        s.grade = grade
+        s.class_name = class_name
+        s.manual_edited = True
 
     await auth_service.change_student_password(session, account, payload.new_password)
     account.must_change_password = False
@@ -269,19 +301,25 @@ async def update_student_profile(
     session: AsyncSession = Depends(get_session),
 ):
     student = await _student_of(session, account)
-    if payload.name is not None:
-        student.name = payload.name.strip() or student.name
-    if payload.grade is not None:
-        student.grade = payload.grade
-    if payload.class_name is not None:
-        cls = payload.class_name.strip()
-        if not cls or cls == "待确定":
-            student.class_name = "待确定"
-        else:
-            student.class_name = cls if cls.endswith("班") else cls + "班"
-    if payload.notes is not None:
-        student.notes = payload.notes
-    student.manual_edited = True
+    uid = await _uid_of(session, account)
+    students = (
+        (await session.scalars(select(Student).where(Student.luogu_uid == uid))).all()
+        if uid else [student]
+    )
+    for s in students:
+        if payload.name is not None:
+            s.name = payload.name.strip() or s.name
+        if payload.grade is not None:
+            s.grade = payload.grade
+        if payload.class_name is not None:
+            cls = payload.class_name.strip()
+            s.class_name = (
+                "待确定" if not cls or cls == "待确定"
+                else (cls if cls.endswith("班") else cls + "班")
+            )
+        if payload.notes is not None:
+            s.notes = payload.notes
+        s.manual_edited = True
     await session.commit()
     return {"ok": True, "message": "个人信息已更新"}
 
@@ -545,14 +583,14 @@ async def list_my_awards(
     account: StudentAccount = Depends(current_account),
     session: AsyncSession = Depends(get_session),
 ):
-    student = await _student_of(session, account)
+    uid = await _uid_of(session, account)
     rows = (
         await session.scalars(
             select(Award)
-            .where(Award.student_id == student.id)
+            .where(Award.luogu_uid == uid)
             .order_by(Award.award_date.desc(), Award.id.desc())
         )
-    ).all()
+    ).all() if uid else []
     approved = [a for a in rows if a.status == Award.STATUS_APPROVED]
     best = None
     if approved:
@@ -641,9 +679,11 @@ async def create_my_award(
     session: AsyncSession = Depends(get_session),
 ):
     student = await _student_of(session, account)
+    uid = await _uid_of(session, account)
     fields = _resolve_award_fields(activity, award_key, custom_name, custom_award)
     award = Award(
         student_id=student.id,
+        luogu_uid=uid,
         award_date=_check_award_date(award_date),
         note=(note or "").strip(),
         certificate=await _save_certificate(certificate),
@@ -668,9 +708,9 @@ async def update_my_award(
     account: StudentAccount = Depends(current_account),
     session: AsyncSession = Depends(get_session),
 ):
-    student = await _student_of(session, account)
+    uid = await _uid_of(session, account)
     award = await session.scalar(
-        select(Award).where(Award.id == award_id, Award.student_id == student.id)
+        select(Award).where(Award.id == award_id, Award.luogu_uid == uid)
     )
     if award is None:
         raise HTTPException(status_code=404, detail="奖项不存在")
@@ -696,9 +736,9 @@ async def delete_my_award(
     account: StudentAccount = Depends(current_account),
     session: AsyncSession = Depends(get_session),
 ):
-    student = await _student_of(session, account)
+    uid = await _uid_of(session, account)
     award = await session.scalar(
-        select(Award).where(Award.id == award_id, Award.student_id == student.id)
+        select(Award).where(Award.id == award_id, Award.luogu_uid == uid)
     )
     if award is None:
         raise HTTPException(status_code=404, detail="奖项不存在")
@@ -733,14 +773,14 @@ async def list_luogu_contests(
     session: AsyncSession = Depends(get_session),
 ):
     """洛谷官方公开赛自动记录，无需审批。"""
-    student = await _student_of(session, account)
+    uid = await _uid_of(session, account)
     rows = (
         await session.scalars(
             select(LuoguContestAward)
-            .where(LuoguContestAward.student_id == student.id)
+            .where(LuoguContestAward.luogu_uid == uid)
             .order_by(LuoguContestAward.contest_date.desc(), LuoguContestAward.id.desc())
         )
-    ).all()
+    ).all() if uid else []
     return {
         "ok": True,
         "items": [
@@ -774,12 +814,13 @@ async def sync_luogu_contests(
     scope=month/quarter/year/3years；兼容 months=1/3/12/36，0 表示不限。
     """
     student = await _student_of(session, account)
+    uid = await _uid_of(session, account)
     now = time.time()
-    last = _LAST_LUOGU_SYNC.get(student.id, 0)
+    last = _LAST_LUOGU_SYNC.get(uid, 0)
     if now - last < _LUOGU_SYNC_COOLDOWN:
         wait = int(_LUOGU_SYNC_COOLDOWN - (now - last))
         raise HTTPException(status_code=429, detail=f"请 {wait} 秒后再刷新")
-    _LAST_LUOGU_SYNC[student.id] = now
+    _LAST_LUOGU_SYNC[uid] = now
     months = max(0, min(36, months))
     scope = scope if scope in luogu_contest_service.SCOPE_LABEL else ""
     client = LuoguClient()

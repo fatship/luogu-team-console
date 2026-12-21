@@ -15,7 +15,8 @@
 
 ### 兴趣组 / 虚拟班级
 - 「🎓 兴趣组」页：**从多个团队中勾选学生**组建虚拟班级，一人可加入多个兴趣组，兴趣组不影响真实团队数据。
-- **同一洛谷账号按一个人合并**：一个 uid 若在多个团队各有一份学生档案，选人列表、成员明细、编辑回显都只出现一条（标注所属团队数），统计聚合该 uid 的所有成员行、做题数按 pid 去重、提交数按 record_id 去重，不会因为跨团队重复建档而翻倍；保存组时按 uid 去重，团队分布里跨团队成员会在所属每个团队各计一次（各团队人数之和可能大于组内总人数）。
+- **同一洛谷账号按一个人合并**：一个 uid 若在多个团队各有一份学生档案，选人列表、成员明细、编辑回显都只出现一条（标注所属团队数），统计聚合该 uid 的所有成员行、做题数按 pid 去重、提交数按 record_id 去重，不会因为跨团队重复建档而翻倍；保存组时按 uid 去重，团队分布里跨团队成员会在所属每个团队各计一次（各团队人数之和可能大于组内总人数）。**内容评分与洛谷官方比赛记录同样按 uid 汇总该学生在所有团队的档案**：即使兴趣组只挂载了其中一个档案，另一个团队档案下的证书/组内比赛/公开赛成绩也会计入，官方比赛同步也会覆盖全部档案。
+- **底层身份规范**：洛谷 uid 是“人”的唯一标识。竞赛奖项、学生登录账号、兴趣组成员、洛谷公开赛成绩、内容评分全部按 uid 存储、查询与更新；同一 uid 在多个团队的学生档案只作为展示来源，提交记录与监控预警等团队级数据仍按 member 存储。迁移 v0.9.8 / v0.9.9 会回填 uid 列，并把公开赛记录唯一键由 `(student_id, contest_id)` 改为 `(luogu_uid, contest_id)`，历史重复记录按最好名次自动合并。
 - 「组内学生明细」的两列提交时间口径不同：**最近提交** = 全部提交（含 U/T 私有题与比赛，完整到时分）；**题库最近提交** = 仅洛谷官方题库（排除 U/T 私有题与比赛），练习状态按后者判定；表头带 ⓘ 悬停说明。
 - 每个兴趣组提供「学习状态」视图，含三个页签：
   - **📈 学习概览**：组内人数、覆盖团队数、累计解题、本月解题、积极练习、需关注人数；练习状态分布条；累计解题 Top5 / 本月解题 Top5；难度分布、算法标签、90 天提交趋势；成员明细表支持搜索与点击表头排序，新增**内容评分**列；下方仍需关注学生分档名单。
@@ -112,7 +113,10 @@
 | >1500 且非 0 分 | 活跃度表现 📈 | 1 |
 | 0 分 / 未参赛 | 不记录 | — |
 
-- 同步范围：管理端「更新操作」、学生端内容评分卡与兴趣组「官方比赛参与」页签均提供四档按钮：**「同步本月」/「同步三月内」/「同步本年度」/「同步三年内」**，对应 `scope=month|quarter|year|3years`，按比赛开赛时间过滤（本月从当月 1 日起、三月内从 2 个月前当月 1 日起、本年度从当年 1 月 1 日起、三年内从 35 个月前当月 1 日起），并自动跳过尚未开赛的未来比赛。批量同步以比赛为单位遍历、一次覆盖范围内所有学生（不再有单次 10 人上限）。每次同步还会用当前评级规则重算已有个别记录的分数（修复旧版按 Division 评分的历史数据）、清理旧版 `rank=0` 垃圾记录。学生手动刷新有 10 分钟冷却，管理端批量在后台执行，前端轮询进度并在完成后自动刷新表格，不会卡住页面。
+- 同步范围：管理端「更新操作」与学生端内容评分卡提供四档按钮：**「同步本月」/「同步三月内」/「同步本年度」/「同步三年内」**；兴趣组「官方比赛参与」页签只保留 **「同步本月」/「同步三月内」** 两个按钮。四档对应 `scope=month|quarter|year|3years`，按比赛开赛时间过滤（本月从当月 1 日起、三月内从 2 个月前当月 1 日起、本年度从当年 1 月 1 日起、三年内从 35 个月前当月 1 日起）；兴趣组接口仍支持全部四档 scope。
+- **只同步已结束比赛**：从官方比赛列表读取 `endTime`，未开赛、进行中或结束时间未知的比赛一律跳过，避免抓到尚未定稿的榜单。
+- **已有名次不重复查询**：每场比赛下载一次完整榜单；若目标学生在该场比赛已有有效名次（`rank>0` 且 `score>0`），该学生不再重复查询；若全组学生都已有名次，整场比赛直接跳过，不下载榜单。部分学生已有名次时只处理缺少名次的学生。
+- **进度可见**：管理端「更新操作」新增同步状态显示框，实时显示当前比赛名称、比赛进度（第 N/M 场）、跳过场次与处理结果；`/luogu-contests/sync/status` 同步返回 `current_contest` / `current_index` / `contest_total` / `downloaded` / `skipped` / `note` 等字段。学生手动刷新有 10 分钟冷却，管理端批量在后台执行，前端轮询完成后自动刷新表格，不会卡住页面。
 
 > 当前为「基础模型」：架构、数据模型、洛谷对接层、同步/监控服务、REST API 与可视化看板均已就绪，可运行。部分写接口（建题单/比赛/题目）的请求体已按官方 API 文档实现，首次对接真实账号时可能需要按洛谷返回微调字段。
 
@@ -340,13 +344,13 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 **🆕 团队管理 / 兴趣组（虚拟班级）**
 - `GET /teams`（团队列表，含学生/成员/活跃数）、`POST /teams`（添加团队）、`DELETE /teams/{luogu_team_id}`（移除团队）、`POST /teams/{luogu_team_id}/sync`（同步指定团队）
 - `GET /students/all`（跨团队全部学生，供挑选兴趣组成员）、`GET /students/{uid}/content-score`（管理端查看学生内容评分）、`GET /content-scores/team`（团队内容评分排名）
-- `POST /luogu-contests/sync?scope=month|quarter|year|3years`（后台批量同步当前团队学生的洛谷公开赛成绩，按比赛驱动覆盖全部学生，无人数上限；兼容 `months=1|3|12|36`）、`GET /luogu-contests/sync/status`（同步进度，含 contests/created/updated/removed/rating_fixed）
+- `POST /luogu-contests/sync?scope=month|quarter|year|3years`（后台批量同步当前团队学生的洛谷公开赛成绩，只处理已结束比赛，已有名次不重复查询；兼容 `months=1|3|12|36`）、`GET /luogu-contests/sync/status`（同步进度，含 current_contest/current_index/contest_total/downloaded/skipped/note/contests/created/updated/removed/rating_fixed）
 - `GET /retired`（当前团队退队名单）、`POST /retired`（body `{student_ids, left_team}`，`left_team=true` 加入名单 / `false` 移出恢复）
 - `GET /groups`（兴趣组列表）、`POST /groups`（创建）、`GET /groups/{id}`（详情）、`PUT /groups/{id}`（编辑名称/颜色/成员）、`DELETE /groups/{id}`
 - `GET /groups/{id}/dashboard?low_days=`（虚拟班级学习状态：做题数/活跃度/团队分布/难度/算法/趋势/需关注名单/成员内容评分）
-- `GET /groups/{id}/luogu-contests`、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（兴趣组官方比赛参与情况与同步，完整榜单一次下载；兼容 `months=1|3|12|36`）
+- `GET /groups/{id}/luogu-contests`、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（兴趣组官方比赛参与情况与同步，只处理已结束比赛，已有名次不重复查询；兼容 `months=1|3|12|36`）
 - `GET /groups/{id}/contests`（兴趣组比赛积分总榜/参赛明细/比赛清单）、`POST /groups/{id}/contests/sync`（同步组涉及团队的比赛+排行榜）
-- `GET /groups/{id}/luogu-contests`（兴趣组洛谷官方比赛参与：汇总/学生榜/全部记录/按比赛分组）、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（后台同步组内学生官方比赛成绩，进度复用 `/luogu-contests/sync/status`，完成后前端自动刷新榜单）
+- `GET /groups/{id}/luogu-contests`（兴趣组洛谷官方比赛参与：汇总/学生榜/全部记录/按比赛分组）、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（后台同步组内学生官方比赛成绩，进度复用 `/luogu-contests/sync/status`，含当前比赛名与进度；完成后前端自动刷新榜单）
 - `POST /contests/sync`（同步当前团队比赛，body `{contest_ids:[]}` 全部）、`GET /contests/synced`（已入库比赛列表）
 
 **原有接口（均支持 team_id）**

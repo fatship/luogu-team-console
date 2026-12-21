@@ -69,11 +69,37 @@ async def _active_uid_members(
     return out
 
 
+async def _all_students_for_uids(
+    session: AsyncSession, uids: list[int]
+) -> dict[int, list[Student]]:
+    """同一洛谷 uid 在所有团队的学生档案（未退队/未毕业）。
+
+    兴趣组只挂了其中一个档案，但提交、内容评分、官方比赛记录可能落在
+    另一个团队的同名档案上。统计与同步必须按 uid 汇总全部档案。
+    """
+    if not uids:
+        return {}
+    rows = (
+        await session.scalars(
+            select(Student).where(
+                Student.luogu_uid.in_(uids),
+                Student.left_team.is_(False),
+                Student.graduated.is_(False),
+            )
+        )
+    ).all()
+    out: dict[int, list[Student]] = defaultdict(list)
+    for s in rows:
+        out[s.luogu_uid].append(s)
+    return out
+
+
 async def get_group_students(session: AsyncSession, group_id: int) -> list[dict]:
     """兴趣组成员：按洛谷 uid 归并，每个 uid 一条。
 
-    返回项含代表档案 student/member/team、组内的全部 student_ids、
-    该 uid 在所有团队的活动 member_ids 与 teams。
+    返回项含代表档案 student/member/team、组内挂载的 student_ids
+    （供编辑成员使用）、以及 all_student_ids/students（同一 uid 在
+    所有团队的学生档案，供统计与同步使用）、活动 member_ids 与 teams。
     """
     rows = await session.execute(
         select(Student, Member, Team)
@@ -93,19 +119,25 @@ async def get_group_students(session: AsyncSession, group_id: int) -> list[dict]
         return []
 
     uid_members = await _active_uid_members(session, list(by_uid))
+    all_students = await _all_students_for_uids(session, list(by_uid))
     result: list[dict] = []
     for uid, entries in by_uid.items():
         rep = _best_student([s for s, _, _ in entries])
         rep_member = next(m for s, m, _ in entries if s.id == rep.id)
         rep_team = next(t for s, _, t in entries if s.id == rep.id)
         active = uid_members.get(uid) or [(rep_member, rep_team)]
+        students = all_students.get(uid) or [s for s, _, _ in entries]
         result.append({
             "uid": uid,
             "student": rep,
             "member": rep_member,
             "team": rep_team,
             "member_ids": sorted({m.id for m, _ in active}),
+            # 组内实际挂载的档案（编辑成员用），保持不变，避免保存时改代表档案
             "student_ids": [s.id for s, _, _ in entries],
+            # 同一 uid 在所有团队的全部档案（统计/同步用）
+            "all_student_ids": sorted({s.id for s in students}),
+            "students": students,
             "teams": [(m, t) for m, t in active],
         })
     return result
@@ -153,7 +185,13 @@ async def replace_group_members(
     existing_ids = {m.student_id for m in existing}
     for s in valid:
         if s.id not in existing_ids:
-            session.add(InterestGroupMember(group_id=group_id, student_id=s.id))
+            session.add(
+                InterestGroupMember(
+                    group_id=group_id,
+                    student_id=s.id,
+                    luogu_uid=int(s.luogu_uid or 0),
+                )
+            )
     await session.flush()
     return len(valid)
 
@@ -183,8 +221,14 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
     month_start = china_month_start_utc()
 
     # 内容评分（证书 / 组内比赛 / 洛谷公开赛统一折算）
-    score_rows = await team_content_scores(session, [p["student"] for p in people])
-    score_by_uid = {r["uid"]: r for r in score_rows}
+    # 同一 uid 的多个档案都参与计算，取分数最高的档案作为该人的汇总。
+    all_students = [s for p in people for s in (p.get("students") or [p["student"]])]
+    score_rows = await team_content_scores(session, all_students)
+    score_by_uid: dict[int, dict] = {}
+    for r in score_rows:
+        cur = score_by_uid.get(r["uid"])
+        if cur is None or r["total"] > cur["total"]:
+            score_by_uid[r["uid"]] = r
 
     # uid -> 该人全部提交（跨团队），下面按 pid / record_id 去重
     subs_by_uid: dict[int, list] = defaultdict(list)
@@ -369,7 +413,10 @@ async def group_official_contests(session: AsyncSession, group_id: int) -> dict:
         return empty
 
     uid_info = {p["uid"]: p for p in people}
-    student_ids = sorted({sid for p in people for sid in p["student_ids"]})
+    # 统计必须覆盖同一 uid 在所有团队的学生档案，不能只看兴趣组挂载的那一份。
+    student_ids = sorted({
+        sid for p in people for sid in (p.get("all_student_ids") or p["student_ids"])
+    })
     rows = (
         await session.scalars(
             select(LuoguContestAward).where(

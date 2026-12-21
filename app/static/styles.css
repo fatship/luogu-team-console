@@ -680,6 +680,10 @@ button.danger { background: var(--danger); }
 .content-score-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .content-score-head h2 { margin-bottom: 2px; }
 .sync-month-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.sync-status-box { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 8px; background: var(--panel-2, rgba(127,127,127,.06)); color: var(--muted); font-size: 13px; line-height: 1.6; }
+.sync-status-box.running { border-left-color: var(--brand, #2f6fed); color: var(--text, inherit); }
+.sync-status-box.done { border-left-color: #2e9e5b; color: var(--text, inherit); }
+.sync-status-box.error { border-left-color: var(--warn, #e6a23c); color: var(--warn, #e6a23c); }
 .score-breakdown { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
 .score-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2, rgba(127,127,127,.06)); }
 .score-item span { color: var(--muted); }

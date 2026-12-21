@@ -183,9 +183,20 @@ async def ensure_student_account(
     if student is None:
         return None
 
+    # 一个洛谷账号只允许一个学生端账号；已有账号直接复用，避免同一人
+    # 因跨团队档案不同而重复建账号、数据分散。
+    uid = int(student.luogu_uid or 0)
+    if uid:
+        account = await session.scalar(
+            select(StudentAccount).where(StudentAccount.luogu_uid == uid)
+        )
+        if account:
+            return account
+
     password_hash, salt = hash_password(username)
     account = StudentAccount(
         student_id=student.id,
+        luogu_uid=uid,
         username=username,
         password_hash=password_hash,
         salt=salt,

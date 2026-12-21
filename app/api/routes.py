@@ -549,6 +549,12 @@ _LUOGU_SYNC_STATUS: dict = {
     "total": 0,
     "done": 0,
     "contests": 0,
+    "downloaded": 0,
+    "skipped": 0,
+    "current_index": 0,
+    "contest_total": 0,
+    "current_contest": "",
+    "note": "",
     "created": 0,
     "updated": 0,
     "removed": 0,
@@ -561,13 +567,14 @@ _LUOGU_SYNC_STATUS: dict = {
 async def _run_luogu_sync(team_id: int, months: int = 0, scope: str = "") -> None:
     """后台按比赛驱动批量同步，避免 HTTP 请求长时间挂起。
 
-    从官方比赛列表拉取范围内所有 Div 赛，每场下载一次完整榜单，
-    一次查出全部学生的名次；不再依赖有延迟的 elo 历史，也不再逐学生翻页。
+    从官方比赛列表拉取范围内所有**已结束** Div 赛；已有名次的学生不再重复查询，
+    进度（当前比赛/比赛进度/跳过数）实时写入状态接口供前端展示。
     """
     status = _LUOGU_SYNC_STATUS
     status.update(
-        running=True, total=0, done=0, contests=0, created=0, updated=0,
-        removed=0, rating_fixed=0, failed=0, message="同步中",
+        running=True, total=0, done=0, contests=0, downloaded=0, skipped=0,
+        current_index=0, contest_total=0, current_contest="", note="正在发现比赛",
+        created=0, updated=0, removed=0, rating_fixed=0, failed=0, message="同步中",
     )
     _floor, label = luogu_contest_service.resolve_scope(scope, months)
     async with async_session() as session:
@@ -586,9 +593,12 @@ async def _run_luogu_sync(team_id: int, months: int = 0, scope: str = "") -> Non
         client = await _client()
         try:
             result = await luogu_contest_service.sync_students_luogu_contests(
-                client, session, students, months=months, scope=scope
+                client, session, students, months=months, scope=scope,
+                progress=lambda patch: status.update(patch),
             )
             status["contests"] = int(result.get("contests") or 0)
+            status["downloaded"] = int(result.get("downloaded") or 0)
+            status["skipped"] = int(result.get("skipped") or 0)
             status["created"] = int(result.get("created") or 0)
             status["updated"] = int(result.get("updated") or 0)
             status["removed"] = int(result.get("removed") or 0)
@@ -597,15 +607,18 @@ async def _run_luogu_sync(team_id: int, months: int = 0, scope: str = "") -> Non
         except Exception as exc:
             status["failed"] = 1
             status["message"] = f"同步失败：{str(exc)[:120]}"
+            status["note"] = status["message"]
         finally:
             await client.close()
             status["running"] = False
     if not status["failed"]:
         status["message"] = (
-            f"{label}同步完成：{status['contests']} 场比赛、{status['done']} 名学生，"
-            f"新增 {status['created']} 条、更新 {status['updated']} 条、"
-            f"清理 {status['removed']} 条、按新规则修正评级 {status['rating_fixed']} 条"
+            f"{label}同步完成：共 {status['contests']} 场已结束比赛，"
+            f"查询榜单 {status['downloaded']} 场、跳过已有名次 {status['skipped']} 场；"
+            f"{status['done']} 名学生，新增 {status['created']} 条、更新 {status['updated']} 条、"
+            f"清理 {status['removed']} 条、修正评级 {status['rating_fixed']} 条"
         )
+        status["note"] = status["message"]
 
 
 @router.get("/content-scores/team", response_model=dict)
@@ -668,16 +681,23 @@ async def group_luogu_contests(
 
 
 async def _run_group_luogu_sync(group_id: int, months: int = 0, scope: str = "") -> None:
-    """后台同步兴趣组学生的洛谷官方比赛成绩（按比赛驱动，完整榜单）。"""
+    """后台同步兴趣组学生的洛谷官方比赛成绩（按比赛驱动，完整榜单）。
+
+    与团队同步共用进度状态：只同步已结束比赛，已有名次不重复查询。
+    """
     status = _LUOGU_SYNC_STATUS
     status.update(
-        running=True, total=0, done=0, contests=0, created=0, updated=0,
-        removed=0, rating_fixed=0, failed=0, message="同步中",
+        running=True, total=0, done=0, contests=0, downloaded=0, skipped=0,
+        current_index=0, contest_total=0, current_contest="", note="正在发现比赛",
+        created=0, updated=0, removed=0, rating_fixed=0, failed=0, message="同步中",
     )
     _floor, label = luogu_contest_service.resolve_scope(scope, months)
     async with async_session() as session:
         people = await group_service.get_group_students(session, group_id)
-        student_ids = sorted({sid for p in people for sid in p["student_ids"]})
+        # 同一 uid 在各团队都可能有档案，全部同步，避免统计页只看到其中一份记录。
+        student_ids = sorted({
+            sid for p in people for sid in (p.get("all_student_ids") or p["student_ids"])
+        })
         students = list(
             (
                 await session.scalars(
@@ -689,9 +709,12 @@ async def _run_group_luogu_sync(group_id: int, months: int = 0, scope: str = "")
         client = await _client()
         try:
             result = await luogu_contest_service.sync_students_luogu_contests(
-                client, session, students, months=months, scope=scope
+                client, session, students, months=months, scope=scope,
+                progress=lambda patch: status.update(patch),
             )
             status["contests"] = int(result.get("contests") or 0)
+            status["downloaded"] = int(result.get("downloaded") or 0)
+            status["skipped"] = int(result.get("skipped") or 0)
             status["created"] = int(result.get("created") or 0)
             status["updated"] = int(result.get("updated") or 0)
             status["removed"] = int(result.get("removed") or 0)
@@ -700,15 +723,18 @@ async def _run_group_luogu_sync(group_id: int, months: int = 0, scope: str = "")
         except Exception as exc:
             status["failed"] = 1
             status["message"] = f"同步失败：{str(exc)[:120]}"
+            status["note"] = status["message"]
         finally:
             await client.close()
             status["running"] = False
     if not status["failed"]:
         status["message"] = (
-            f"{label}同步完成：{status['contests']} 场比赛、{status['done']} 名学生，"
-            f"新增 {status['created']} 条、更新 {status['updated']} 条、"
-            f"清理 {status['removed']} 条、按新规则修正评级 {status['rating_fixed']} 条"
+            f"{label}同步完成：共 {status['contests']} 场已结束比赛，"
+            f"查询榜单 {status['downloaded']} 场、跳过已有名次 {status['skipped']} 场；"
+            f"{status['done']} 名学生，新增 {status['created']} 条、更新 {status['updated']} 条、"
+            f"清理 {status['removed']} 条、修正评级 {status['rating_fixed']} 条"
         )
+        status["note"] = status["message"]
 
 
 @router.post("/groups/{group_id}/luogu-contests/sync", response_model=MessageOut)
@@ -1914,17 +1940,28 @@ async def list_awards(
     team_id: Optional[int] = None,
     session: AsyncSession = Depends(get_session),
 ) -> list[dict]:
-    """当前团队的奖项列表，待审批优先。"""
-    tid = await _resolve_team_id(team_id)
-    query = (
-        select(Award, Student, Team)
-        .join(Student, Award.student_id == Student.id)
-        .join(Team, Student.team_id == Team.id)
-        .where(Team.luogu_team_id == tid)
-    )
+    """当前团队的奖项列表，待审批优先（按 uid 归并，跨团队档案不重复）。"""
+    team = await _get_team(session, team_id)
+    students = (
+        await session.scalars(
+            select(Student).where(
+                Student.team_id == team.id,
+                Student.left_team.is_(False),
+                Student.graduated.is_(False),
+            )
+        )
+    ).all()
+    rep: dict[int, Student] = {}
+    for s in students:
+        rep.setdefault(int(s.luogu_uid or 0), s)
+    uids = [u for u in rep if u]
+    if not uids:
+        return []
+    query = select(Award).where(Award.luogu_uid.in_(uids))
     if status:
         query = query.where(Award.status == status)
-    rows = (await session.execute(query)).all()
+    awards = (await session.scalars(query)).all()
+    rows = [(a, rep[a.luogu_uid], team) for a in awards if a.luogu_uid in rep]
     order = {"pending": 0, "rejected": 1, "approved": 2}
     rows = sorted(rows, key=lambda r: (order.get(r[0].status, 9), -r[0].id))
     return [_award_admin_dict(a, s, t) for a, s, t in rows]
@@ -1943,13 +1980,20 @@ async def review_award(
         raise HTTPException(status_code=404, detail="奖项不存在")
     if award.status != Award.STATUS_PENDING:
         raise HTTPException(status_code=400, detail="该奖项已审批")
-    student = await session.scalar(select(Student).where(Student.id == award.student_id))
-    team = (
-        await session.scalar(select(Team).where(Team.id == student.team_id))
-        if student
-        else None
-    )
-    if team is None or team.luogu_team_id != await _resolve_team_id():
+    uid = int(award.luogu_uid or 0)
+    if uid:
+        team = await session.scalar(
+            select(Team)
+            .join(Student, Student.team_id == Team.id)
+            .where(Student.luogu_uid == uid, Team.luogu_team_id == await _resolve_team_id())
+        )
+    else:
+        student = await session.scalar(select(Student).where(Student.id == award.student_id))
+        team = (
+            await session.scalar(select(Team).where(Team.id == student.team_id))
+            if student else None
+        )
+    if team is None:
         raise HTTPException(status_code=403, detail="无权审批其他团队的奖项")
     action = (payload.action or "").strip()
     note = (payload.review_note or "").strip()

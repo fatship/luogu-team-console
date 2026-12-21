@@ -314,6 +314,8 @@ class StudentAccount(Base):
     __tablename__ = "student_accounts"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # 登录账号按洛谷 uid 唯一；student_id 只是找到的首个团队档案。
+    luogu_uid: Mapped[int] = mapped_column(Integer, index=True, default=0)
     student_id: Mapped[int] = mapped_column(
         ForeignKey("students.id"), unique=True, index=True
     )
@@ -353,6 +355,8 @@ class InterestGroupMember(Base):
     group_id: Mapped[int] = mapped_column(
         ForeignKey("interest_groups.id"), index=True
     )
+    # 兴趣组成员按 uid 唯一；同一 uid 在多个团队的档案只算一个人。
+    luogu_uid: Mapped[int] = mapped_column(Integer, index=True, default=0)
     student_id: Mapped[int] = mapped_column(
         ForeignKey("students.id"), index=True
     )
@@ -368,6 +372,9 @@ class Award(Base):
     """
 
     __tablename__ = "awards"
+
+    # 成果属于"人"，因此以洛谷 uid 为准；student_id 仅保留来源档案用于展示。
+    luogu_uid: Mapped[int] = mapped_column(Integer, index=True, default=0)
 
     LEVEL_DIAMOND = "diamond"
     LEVEL_GOLD = "gold"
@@ -419,8 +426,9 @@ class LuoguContestAward(Base):
     """
 
     __tablename__ = "luogu_contest_awards"
+    # 公开赛成绩属于"人"而非团队档案：同一 uid 在同一场比赛只能有一条记录。
     __table_args__ = (
-        UniqueConstraint("student_id", "contest_id", name="uq_luogu_contest_student"),
+        UniqueConstraint("luogu_uid", "contest_id", name="uq_luogu_contest_uid"),
     )
 
     LEVEL_BRONZE = "bronze"

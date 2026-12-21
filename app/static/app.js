@@ -1361,8 +1361,6 @@ function renderGroupOfficial(d) {
       <span class="hint-inline">仅统计洛谷官方 Rated Div.1~4 比赛，系统按完整榜单自动评级，无需审批。第 1~500 名铜级、501~1500 名铁级、其余非 0 分记活跃度。</span>
       <button class="mini primary" onclick="syncGroupOfficialContests('month')">🔄 同步本月</button>
       <button class="mini primary" onclick="syncGroupOfficialContests('quarter')">🔄 同步三月内</button>
-      <button class="mini primary" onclick="syncGroupOfficialContests('year')">🔄 同步本年度</button>
-      <button class="mini primary" onclick="syncGroupOfficialContests('3years')">🔄 同步三年内</button>
       <button class="mini" onclick="pollGroupOfficialSync()">查看同步进度</button>
       <span class="hint-inline" id="groupOfficialSyncHint"></span>
     </div>
@@ -1386,7 +1384,13 @@ async function pollGroupOfficialSync() {
   if (!box) return;
   for (let i = 0; i < 24; i++) {
     const s = await api("/luogu-contests/sync/status");
-    box.textContent = s.running ? `同步中 ${s.done}/${s.total}` : (s.message || "");
+    const progress = s.running && s.contest_total
+      ? ` · 比赛 ${s.current_index || 0}/${s.contest_total}`
+      : "";
+    const current = s.running && s.current_contest ? ` · ${s.current_contest}` : "";
+    box.textContent = s.running
+      ? `同步中 ${s.done}/${s.total}${progress}${current}${s.note ? " · " + s.note : ""}`
+      : (s.message || "");
     if (!s.running) {
       // 同步完成后重新拉取最新数据并刷新表格，否则页面仍显示旧结果。
       if (_currentGroupId) {
@@ -1474,11 +1478,18 @@ async function loadOpsPage() {
   await Promise.all([loadAssignments(), loadContests(), loadRules(), loadSyncScope()]);
 }
 
+function setSyncStatus(text, kind = "") {
+  const box = $("#syncStatusBox");
+  if (!box) return;
+  box.textContent = text || "";
+  box.className = `sync-status-box${kind ? " " + kind : ""}`;
+}
+
 function bindSync() {
   $$("[data-sync]").forEach(btn => btn.addEventListener("click", async () => {
     const kind = btn.dataset.sync;
     btn.disabled = true;
-    $("#syncHint").textContent = "同步中，请稍候…";
+    setSyncStatus(`正在执行：${btn.textContent.trim()}…`, "running");
     let data;
     if (kind === "members") data = await api("/sync/members", { method: "POST" });
     else if (kind === "students") data = await api("/sync/students", { method: "POST" });
@@ -1500,22 +1511,32 @@ function bindSync() {
       data = await api(`/luogu-contests/sync?scope=${encodeURIComponent(scope)}&months=${months}`, { method: "POST" });
       if (data.ok) {
         toast("已启动后台同步");
-        $("#syncHint").textContent = "后台同步中…";
+        setSyncStatus("后台同步中：正在发现比赛…", "running");
         for (let i = 0; i < 24; i++) {
           await new Promise(r => setTimeout(r, 5000));
           const s = await api("/luogu-contests/sync/status");
-          $("#syncHint").textContent = s.running
-            ? `后台同步中：${s.done}/${s.total}，新增 ${s.created} 条、重扫 ${s.updated || 0} 条`
-            : (s.message || "同步完成");
-          if (!s.running) break;
+          const progress = s.contest_total ? `比赛 ${s.current_index || 0}/${s.contest_total}` : "准备中";
+          const current = s.current_contest ? ` · 当前：${s.current_contest}` : "";
+          const note = s.note ? ` · ${s.note}` : "";
+          const skipped = s.skipped ? ` · 跳过 ${s.skipped} 场` : "";
+          setSyncStatus(
+            `${s.running ? "后台同步中" : "同步结束"}：${progress}${current}${note}${skipped}`,
+            s.running ? "running" : "done"
+          );
+          if (!s.running) {
+            setSyncStatus(s.message || "同步完成", "done");
+            break;
+          }
         }
         btn.disabled = false;
+        loadDashboard(); loadNotices();
         return;
       }
     }
     btn.disabled = false;
-    toast(data.message || (data.ok ? "完成" : "失败"));
-    $("#syncHint").textContent = "";
+    const msg = data && data.message ? data.message : (data && data.ok ? "完成" : "失败");
+    setSyncStatus(msg, data && data.ok ? "done" : "error");
+    toast(msg);
     loadDashboard(); loadNotices();
   }));
 }

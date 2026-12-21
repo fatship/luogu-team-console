@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=29" />
+  <link rel="stylesheet" href="/assets/styles.css?v=31" />
 </head>
 <body>
   <header class="topbar">
@@ -330,7 +330,8 @@
           <button data-sync="luogu-contests" data-scope="year">🏆 同步本年度公开赛</button>
           <button data-sync="luogu-contests" data-scope="3years">🏆 同步三年内公开赛</button>
         </div>
-        <div class="hint" id="syncHint">「同步练习状态」按上面的范围拉取学生洛谷题库近期提交，生成难度与算法统计。「同步洛谷公开赛」按官方 Rated Div.1~4 比赛自动记录成绩，榜单查到前 1500 名，串行限速较慢，单次最多 10 名学生，后台执行。</div>
+        <div class="sync-status-box" id="syncStatusBox">尚未同步</div>
+        <div class="hint" id="syncHint">「同步练习状态」按上面的范围拉取学生洛谷题库近期提交，生成难度与算法统计。「同步洛谷公开赛」只处理已结束的官方 Rated Div.1~4 比赛，下载完整榜单精确查询任意名次；已有名次的学生不会重复查询，后台执行。</div>
       </section>
 
       <div class="grid-2">
@@ -522,6 +523,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=29"></script>
+  <script src="/assets/app.js?v=31"></script>
 </body>
 </html>

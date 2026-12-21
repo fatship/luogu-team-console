@@ -105,6 +105,169 @@ def _migrate_submission_unique(conn) -> None:
         )
 
 
+def _migrate_uid_identity(conn) -> None:
+    """v0.9.8：把"人"的数据统一挂到洛谷 uid。
+
+    学生档案按团队建，同一 uid 可能有多份；奖项、学生账号、兴趣组成员
+    都属于"人"，必须按 uid 归并，否则统计与更新会落到其中一份档案上。
+    """
+    _ensure_column(
+        conn, "awards", "luogu_uid",
+        "ALTER TABLE awards ADD COLUMN luogu_uid INTEGER NOT NULL DEFAULT 0",
+    )
+    _ensure_column(
+        conn, "student_accounts", "luogu_uid",
+        "ALTER TABLE student_accounts ADD COLUMN luogu_uid INTEGER NOT NULL DEFAULT 0",
+    )
+    _ensure_column(
+        conn, "interest_group_members", "luogu_uid",
+        "ALTER TABLE interest_group_members ADD COLUMN luogu_uid INTEGER NOT NULL DEFAULT 0",
+    )
+    for table in ("awards", "student_accounts", "interest_group_members"):
+        conn.execute(
+            text(
+                f"UPDATE {table} SET luogu_uid = "
+                f"(SELECT s.luogu_uid FROM students s WHERE s.id = {table}.student_id) "
+                f"WHERE luogu_uid = 0"
+            )
+        )
+        conn.execute(
+            text(f"CREATE INDEX IF NOT EXISTS ix_{table}_luogu_uid ON {table} (luogu_uid)")
+        )
+
+    # 同一 uid 多个登录账号：保留最早账号，迁移会话后删除多余账号。
+    accounts = conn.execute(
+        text(
+            "SELECT a.id, a.luogu_uid FROM student_accounts a "
+            "WHERE a.luogu_uid > 0 ORDER BY a.id"
+        )
+    ).fetchall()
+    keeper: dict[int, int] = {}
+    for aid, uid in accounts:
+        if uid in keeper:
+            conn.execute(
+                text("UPDATE student_sessions SET account_id = :k WHERE account_id = :a"),
+                {"k": keeper[uid], "a": aid},
+            )
+            conn.execute(
+                text("DELETE FROM student_accounts WHERE id = :a"), {"a": aid}
+            )
+        else:
+            keeper[uid] = aid
+
+    # 兴趣组同一 uid 只保留一条成员关系。
+    seen_groups: set[tuple[int, int]] = set()
+    members = conn.execute(
+        text(
+            "SELECT id, group_id, luogu_uid FROM interest_group_members "
+            "WHERE luogu_uid > 0 ORDER BY id"
+        )
+    ).fetchall()
+    for mid, gid, uid in members:
+        key = (gid, uid)
+        if key in seen_groups:
+            conn.execute(
+                text("DELETE FROM interest_group_members WHERE id = :m"), {"m": mid}
+            )
+        else:
+            seen_groups.add(key)
+
+
+def _migrate_luogu_award_uid(conn) -> None:
+    """v0.9.9：公开赛记录唯一键由 (student_id, contest_id) 改为 (luogu_uid, contest_id)。
+
+    同一 uid 在多个团队有档案时，旧结构会为同一场比赛存多条记录；
+    重建表并按 uid+比赛去重（保留最好名次），避免重复计分与统计歧义。
+    """
+    row = conn.execute(
+        text(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='luogu_contest_awards'"
+        )
+    ).fetchone()
+    if not row or not row[0]:
+        return
+    sql = row[0]
+    if "uq_luogu_contest_uid" in sql:
+        return
+
+    cols = (
+        "id", "student_id", "luogu_uid", "contest_id", "contest_name",
+        "division", "rank", "participant_count", "score", "contest_date",
+        "level", "stars", "content_score", "created_at", "updated_at",
+    )
+    rows = conn.execute(
+        text("SELECT " + ", ".join(cols) + " FROM luogu_contest_awards ORDER BY id")
+    ).fetchall()
+    best: dict[tuple[int, int], tuple] = {}
+    for r in rows:
+        d = dict(zip(cols, r))
+        uid = int(d["luogu_uid"] or 0)
+        cid = int(d["contest_id"] or 0)
+        key = (uid, cid)
+        cur = best.get(key)
+        if cur is None:
+            best[key] = r
+            continue
+        curd = dict(zip(cols, cur))
+        cur_rank, cur_score = int(curd["rank"] or 0), int(curd["score"] or 0)
+        new_rank, new_score = int(d["rank"] or 0), int(d["score"] or 0)
+        new_better = (
+            (new_rank > 0 and cur_rank <= 0)
+            or (new_rank > 0 and cur_rank > 0 and new_rank < cur_rank)
+            or (new_rank == cur_rank and new_score > cur_score)
+        )
+        if new_better:
+            best[key] = r
+
+    conn.execute(
+        text(
+            """
+            CREATE TABLE luogu_contest_awards_new (
+                id INTEGER NOT NULL,
+                student_id INTEGER NOT NULL,
+                luogu_uid INTEGER NOT NULL,
+                contest_id INTEGER NOT NULL,
+                contest_name VARCHAR(300) NOT NULL,
+                division INTEGER NOT NULL,
+                rank INTEGER NOT NULL,
+                participant_count INTEGER NOT NULL,
+                score INTEGER NOT NULL,
+                contest_date VARCHAR(20) NOT NULL,
+                level VARCHAR(20) NOT NULL,
+                stars INTEGER NOT NULL,
+                content_score INTEGER NOT NULL,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                PRIMARY KEY (id),
+                CONSTRAINT uq_luogu_contest_uid UNIQUE (luogu_uid, contest_id)
+            )
+            """
+        )
+    )
+    placeholders = ", ".join(":" + c for c in cols)
+    for r in best.values():
+        conn.execute(
+            text(
+                "INSERT INTO luogu_contest_awards_new ("
+                + ", ".join(cols)
+                + ") VALUES (" + placeholders + ")"
+            ),
+            dict(zip(cols, r)),
+        )
+    conn.execute(text("DROP TABLE luogu_contest_awards"))
+    conn.execute(
+        text("ALTER TABLE luogu_contest_awards_new RENAME TO luogu_contest_awards")
+    )
+    for col in ("student_id", "luogu_uid", "contest_id", "level"):
+        conn.execute(
+            text(
+                f"CREATE INDEX IF NOT EXISTS ix_luogu_contest_awards_{col} "
+                f"ON luogu_contest_awards ({col})"
+            )
+        )
+
+
 def _ensure_schema_migrations(conn) -> None:
     """记录已执行过的迁移版本，保证重复启动、跨版本升级结果一致。"""
     conn.execute(
@@ -199,6 +362,9 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     )),
     # v0.9.7：洛谷官方公开赛自动记录表（由 Base.metadata.create_all 建表）
     ("v0.9.7", lambda c: None),
+    # v0.9.8 / v0.9.9：以洛谷 uid 作为"人"的唯一标识，统一成果/账号/成员归属。
+    ("v0.9.8", _migrate_uid_identity),
+    ("v0.9.9", _migrate_luogu_award_uid),
 ]
 
 
