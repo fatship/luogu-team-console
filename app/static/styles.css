@@ -629,36 +629,67 @@ button.danger { background: var(--danger); }
   background: var(--bg); font-size: 13px;
 }
 .award-show-layout { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; align-items: start; }
-.award-timeline { position: relative; padding-left: 12px; margin-top: 6px; }
-.award-timeline::before {
-  content: ""; position: absolute; left: 24px; top: 10px; bottom: 10px;
+.award-timeline { position: relative; margin-top: 14px; }
+.timeline-month { position: relative; margin-bottom: 20px; }
+.timeline-month::before {
+  content: ""; position: absolute; left: 18px; top: 34px; bottom: -20px;
   width: 2px; background: var(--line);
 }
-.timeline-item { position: relative; display: flex; gap: 14px; padding: 8px 0 14px; }
+.timeline-month:last-child::before { display: none; }
+.timeline-month-label {
+  position: relative; z-index: 1; display: flex; align-items: center; gap: 10px;
+  margin: 4px 0 10px;
+}
+.timeline-month-label > span:first-child {
+  font-size: 13px; font-weight: 600; color: var(--brand);
+  background: var(--panel); border: 1px solid var(--line);
+  padding: 4px 12px; border-radius: 999px;
+}
+.timeline-month-count { font-size: 12px; color: var(--muted); }
+.timeline-month-items { display: flex; flex-direction: column; gap: 10px; }
+.timeline-item { position: relative; display: flex; gap: 12px; align-items: flex-start; }
 .timeline-dot {
   width: 38px; height: 38px; flex: 0 0 38px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  font-size: 20px; background: var(--panel); border: 2px solid var(--line); z-index: 1;
+  font-size: 20px; background: var(--panel); border: 2px solid var(--line);
+  z-index: 1; box-shadow: 0 0 0 4px var(--panel);
 }
-.timeline-body { flex: 1; min-width: 0; }
+.timeline-card {
+  flex: 1; min-width: 0; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+  transition: border-color .15s, transform .15s;
+}
+.timeline-card:hover { border-color: var(--brand); transform: translateY(-1px); }
 .timeline-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.podium { display: flex; align-items: flex-end; justify-content: center; gap: 8px; min-height: 230px; margin-top: 10px; }
+.timeline-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 6px; font-size: 12px; color: var(--muted);
+}
+.source-badge {
+  padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  border: 1px solid var(--line); background: var(--bg);
+}
+.source-badge.certificate { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.source-badge.luogu { background: #f0fdf4; color: #15803d; border-color: #bbf7d0; }
+.timeline-points { margin-left: auto; color: var(--brand); font-weight: 600; }
+.podium { display: flex; align-items: flex-end; justify-content: center; gap: 8px; min-height: 250px; margin-top: 12px; }
 .podium-slot {
-  flex: 1; max-width: 110px; min-width: 0; text-align: center;
+  flex: 1; max-width: 120px; min-width: 0; text-align: center;
   display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
 }
 .podium-medal { font-size: 30px; line-height: 1.1; }
 .podium-stars { display: block; font-size: 12px; color: var(--warn); }
-.podium-name { font-size: 11px; margin: 4px 0; min-height: 28px; word-break: break-all; }
+.podium-name { font-size: 12px; margin: 4px 0 2px; min-height: 44px; word-break: break-all; }
+.podium-source { font-size: 10px; color: var(--muted); min-height: 28px; line-height: 1.3; }
 .podium-base {
   width: 100%; padding: 8px 0; border-radius: 8px 8px 0 0;
-  background: var(--secondary, #e5e7eb); color: var(--ink); font-weight: 500;
+  background: var(--secondary, #e5e7eb); color: var(--ink); font-weight: 600;
 }
-.podium-1 .podium-base { height: 76px; }
-.podium-2 .podium-base { height: 56px; }
-.podium-3 .podium-base { height: 40px; }
+.podium-1 .podium-base { height: 76px; background: #f59e0b; color: #fff; }
+.podium-2 .podium-base { height: 56px; background: #cbd5e1; color: #334155; }
+.podium-3 .podium-base { height: 40px; background: #d97706; color: #fff; }
 .podium-slot.empty .podium-base { opacity: 0.5; }
-.podium-slot.empty .podium-medal, .podium-slot.empty .podium-name { color: var(--muted); }
+.podium-slot.empty .podium-medal, .podium-slot.empty .podium-name, .podium-slot.empty .podium-source { color: var(--muted); }
 
 @media (max-width: 800px) {
   .award-show-layout { grid-template-columns: 1fr; }

@@ -393,13 +393,20 @@ const MEDAL_LABEL = { diamond: "钻石", gold: "金牌", silver: "银牌", bronz
 const MEDAL_EMOJI = { diamond: "💎", gold: "🥇", silver: "🥈", bronze: "🥉", iron: "⚙️", active: "📈" };
 const MEDAL_ORDER = ["diamond", "gold", "silver", "bronze", "iron", "active"];
 const AWARD_STATUS = { pending: "待审批", approved: "已通过", rejected: "已驳回" };
+const LEVEL_BASE = { diamond: 5, gold: 4, silver: 3, bronze: 2, iron: 1, active: 0 };
+const SOURCE_LABEL = { certificate: "认证证书", luogu: "洛谷公开赛" };
 let _myAwards = [];
+let _luoguAchievements = [];
 let _awardOptions = null;
 
 function starsText(stars) { return "★".repeat(Math.max(0, Math.min(3, stars || 0))); }
 function rankOf(a) {
   const idx = MEDAL_ORDER.indexOf(a.level);
   return (idx < 0 ? 0 : (5 - idx)) * 3 + Math.max(1, a.stars || 1);
+}
+function pointsOfAchievement(a) {
+  const base = LEVEL_BASE[a.level] === undefined ? 1 : LEVEL_BASE[a.level];
+  return base * 3 + Math.max(1, Math.min(3, a.stars || 1));
 }
 function ratingText(a) {
   if (!a.level) return "待定级";
@@ -418,51 +425,130 @@ function renderHonorCorner(summary) {
     : "暂无已通过奖项";
 }
 
-// 成果墙：按获奖日期倒序的时间线，只展示已通过奖项
+// 把「已通过证书」与「洛谷公开赛成绩」统一成一条成果时间线
+function collectAchievements() {
+  const certs = (_myAwards || [])
+    .filter(a => a.status === "approved")
+    .map(a => ({
+      key: `cert-${a.id}`,
+      title: a.award_label || a.title || "竞赛奖项",
+      level: a.level,
+      stars: a.stars,
+      date: a.award_date || "",
+      points: pointsOfAchievement(a),
+      source: "certificate",
+      detail: a.note || "",
+      certificate: a.certificate || "",
+    }));
+  const contests = (_luoguAchievements || []).map(a => ({
+    key: `luogu-${a.id}`,
+    title: a.contest_name || "洛谷公开赛",
+    level: a.level,
+    stars: a.stars,
+    date: a.contest_date || "",
+    points: Number(a.points || 0),
+    source: "luogu",
+    detail: `Div.${a.division} · 第 ${a.rank} / ${a.participant_count || "?"} 名 · ${a.score || 0} 分`,
+    certificate: "",
+  }));
+  return [...certs, ...contests].sort(
+    (a, b) => (b.date || "").localeCompare(a.date || "") || b.points - a.points
+  );
+}
+
+function monthLabel(month) {
+  if (!/^\d{4}-\d{2}$/.test(month)) return month || "未注明日期";
+  const [y, m] = month.split("-");
+  return `${y} 年 ${Number(m)} 月`;
+}
+
+function monthDiff(a, b) {
+  if (!/^\d{4}-\d{2}$/.test(a) || !/^\d{4}-\d{2}$/.test(b)) return 0;
+  const [ay, am] = a.split("-").map(Number);
+  const [by, bm] = b.split("-").map(Number);
+  return Math.abs((by * 12 + bm) - (ay * 12 + am)) + 1;
+}
+
+function renderAchievements() {
+  const items = collectAchievements();
+  renderAwardWall(items);
+  renderAwardPodium(items);
+}
+
+// 成果墙：按月份分段的时间线，呈现持续积累的过程
 function renderAwardWall(items) {
   const wall = $("#awardWall");
-  const approved = items.filter(a => a.status === "approved")
-    .sort((a, b) => (b.award_date || "").localeCompare(a.award_date || ""));
-  $("#awardWallSummary").textContent = `已认证 ${approved.length} 项`;
-  if (!approved.length) {
-    wall.innerHTML = `<div class="hint">还没有已通过的奖项。到「奖项申报」提交并通过审批后，奖牌会展示在这里。</div>`;
+  if (!wall) return;
+  const certCount = items.filter(a => a.source === "certificate").length;
+  const contestCount = items.filter(a => a.source === "luogu").length;
+  const dates = items.map(a => a.date).filter(d => /^\d{4}-\d{2}$/.test(d || "")).sort();
+  const span = dates.length ? monthDiff(dates[0], dates[dates.length - 1]) : 0;
+  const summary = $("#awardWallSummary");
+  if (summary) {
+    summary.textContent = `${items.length} 项成果 · 证书 ${certCount} · 公开赛 ${contestCount}` +
+      (span > 1 ? ` · 跨越 ${span} 个月` : "");
+  }
+  if (!items.length) {
+    wall.innerHTML = `<div class="hint">还没有成果记录。提交奖项并通过审批，或同步洛谷公开赛成绩后，这里会按时间呈现你的努力轨迹。</div>`;
     return;
   }
-  wall.innerHTML = approved.map((a, i) => `
-    <div class="timeline-item">
-      <div class="timeline-dot medal-${esc(a.level)}">${MEDAL_EMOJI[a.level] || "🏅"}</div>
-      <div class="timeline-body">
-        <div class="timeline-head">
-          <b>${esc(a.award_label || a.title)}</b>
-          <span class="medal-tag medal-${esc(a.level)}">${esc(ratingText(a))}</span>
-        </div>
-        <div class="sub">${esc(a.award_date || "日期未填")}</div>
-        ${a.note ? `<div class="sub">${esc(a.note)}</div>` : ""}
-        ${a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看证书</a>` : ""}
+  const groups = new Map();
+  items.forEach(a => {
+    const month = /^\d{4}-\d{2}/.test(a.date || "") ? a.date.slice(0, 7) : "未注明日期";
+    if (!groups.has(month)) groups.set(month, []);
+    groups.get(month).push(a);
+  });
+  const months = Array.from(groups.keys()).sort((a, b) => b.localeCompare(a));
+  wall.innerHTML = months.map(month => `
+    <div class="timeline-month">
+      <div class="timeline-month-label">
+        <span>${esc(monthLabel(month))}</span>
+        <span class="timeline-month-count">${groups.get(month).length} 项</span>
+      </div>
+      <div class="timeline-month-items">
+        ${groups.get(month).map(a => `
+          <div class="timeline-item">
+            <div class="timeline-dot medal-${esc(a.level)}">${MEDAL_EMOJI[a.level] || "🏅"}</div>
+            <div class="timeline-card">
+              <div class="timeline-head">
+                <b>${esc(a.title)}</b>
+                <span class="medal-tag medal-${esc(a.level)}">${esc(ratingText(a))}</span>
+              </div>
+              <div class="timeline-meta">
+                <span class="source-badge ${esc(a.source)}">${esc(SOURCE_LABEL[a.source] || a.source)}</span>
+                <span>${esc(a.date || "日期未填")}</span>
+                <span class="timeline-points">+${a.points}</span>
+              </div>
+              ${a.detail ? `<div class="sub">${esc(a.detail)}</div>` : ""}
+              ${a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看证书</a>` : ""}
+            </div>
+          </div>`).join("")}
       </div>
     </div>`).join("");
 }
 
-// 领奖台：已通过奖项按等级+星级取前三，不足则空置
+// 领奖台：全部成果（证书 + 公开赛）按评级取前三，不足则空置
 function renderAwardPodium(items) {
   const podium = $("#awardPodium");
   if (!podium) return;
-  const approved = items.filter(a => a.status === "approved")
-    .sort((a, b) => rankOf(b) - rankOf(a) || (b.award_date || "").localeCompare(a.award_date || ""))
+  const top = items.slice()
+    .sort((a, b) => rankOf(b) - rankOf(a) || b.points - a.points || (b.date || "").localeCompare(a.date || ""))
     .slice(0, 3);
   const slots = [1, 0, 2]; // 视觉顺序：2 名、1 名、3 名
   podium.innerHTML = slots.map(pos => {
-    const a = approved[pos];
+    const a = top[pos];
     if (!a) {
       return `<div class="podium-slot podium-${pos + 1} empty">
         <div class="podium-medal">—</div>
         <div class="podium-name">空置</div>
+        <div class="podium-source">暂无成果</div>
         <div class="podium-base">${pos + 1}</div>
       </div>`;
     }
-    return `<div class="podium-slot podium-${pos + 1} medal-${esc(a.level)}" title="${esc(a.award_label || a.title)}">
+    return `<div class="podium-slot podium-${pos + 1} medal-${esc(a.level)}" title="${esc(a.title)}">
       <div class="podium-medal">${MEDAL_EMOJI[a.level] || "🏅"}<span class="podium-stars">${starsText(a.stars)}</span></div>
-      <div class="podium-name">${esc(a.award_label || a.title)}</div>
+      <div class="podium-name">${esc(a.title)}</div>
+      <div class="podium-source">${esc(SOURCE_LABEL[a.source] || a.source)} · ${esc(a.date || "日期未填")}</div>
       <div class="podium-base">${pos + 1}</div>
     </div>`;
   }).join("");
@@ -498,8 +584,7 @@ async function loadAwards() {
   if (!data.ok) return;
   _myAwards = data.items || [];
   renderHonorCorner(data.summary || {});
-  renderAwardWall(_myAwards);
-  renderAwardPodium(_myAwards);
+  renderAchievements();
   renderAwardList(_myAwards);
 }
 
@@ -514,7 +599,9 @@ async function loadContentScore() {
     ["组内比赛名次", b.group_contests || 0],
     ["洛谷公开赛", b.luogu_contests || 0],
   ].map(([label, value]) => `<div class="score-item"><span>${esc(label)}</span><b>${value}</b></div>`).join("");
-  renderLuoguContests(data.luogu_contests || []);
+  _luoguAchievements = data.luogu_contests || [];
+  renderLuoguContests(_luoguAchievements);
+  renderAchievements();
 }
 
 function renderLuoguContests(items) {

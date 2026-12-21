@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=31" />
+  <link rel="stylesheet" href="/assets/styles.css?v=32" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -209,21 +209,15 @@
         <div class="award-wall-panel">
           <section class="panel">
             <h2>成果墙 <span class="hint-inline" id="awardWallSummary"></span></h2>
+            <div class="hint">已认证证书与洛谷公开赛成绩按时间串成成长轨迹，每一个点都是持续努力的印记。</div>
             <div id="awardWall" class="award-timeline"></div>
-          </section>
-          <section class="panel">
-            <div class="content-score-head">
-              <h2>洛谷公开赛记录 <span class="hint-inline" id="luoguContestCount"></span></h2>
-            </div>
-            <div id="luoguContestList" class="luogu-contest-list"></div>
-            <div class="hint">仅记录官方 Rated 的 Div.1~4 比赛，系统按级别与名次自动评为铜牌或铁牌，无需审批。榜单最多查到前 1500 名，串行限速，同步可能较慢，请耐心等待。</div>
           </section>
         </div>
         <div class="award-podium-panel">
           <section class="panel">
             <h2>最强三项</h2>
             <div id="awardPodium" class="podium"></div>
-            <div class="hint">按奖牌等级与星级自动排序，仅统计已通过审批的奖项；不足三项时其余位置空置。</div>
+            <div class="hint">从已认证证书与洛谷公开赛成绩中，按奖牌等级与星级自动选出最好的三次；不足三项时其余位置空置。</div>
           </section>
         </div>
       </section>
@@ -231,6 +225,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=31"></script>
+  <script src="/assets/student.js?v=32"></script>
 </body>
 </html>
