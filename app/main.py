@@ -90,7 +90,7 @@ async def auth_middleware(request: Request, call_next):
                         },
                     )
                 return RedirectResponse(
-                    url="/login?next=" + quote(target, safe=""), status_code=302
+                    url="/student/login?next=" + quote(target, safe=""), status_code=302
                 )
             if (
                 account.must_change_password or not account.profile_completed

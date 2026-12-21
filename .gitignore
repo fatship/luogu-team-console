@@ -14,6 +14,9 @@ __pycache__/
 .venv/
 venv/
 
+# 学生上传的竞赛证书图片（含个人信息，不入库）
+app/static/uploads/
+
 # 升级备份（含真实学生数据，不入库）
 backups/
 

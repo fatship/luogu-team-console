@@ -1,23 +1,37 @@
-"""学生端接口：登录、首次设置、信息维护、学习画像、完成题目月历。"""
+"""学生端接口：登录、首次设置、信息维护、学习画像、完成题目月历、竞赛奖项。"""
 
 from __future__ import annotations
 
 import asyncio
 import re
+import shutil
 import time
+import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import async_session
 from ..luogu.client import LuoguClient
-from ..models import Member, Problem, Student, StudentAccount, Submission
+from ..models import (
+    Award,
+    LuoguContestAward,
+    Member,
+    Problem,
+    Student,
+    StudentAccount,
+    Submission,
+)
+from ..services import awards as award_service
 from ..services import auth as auth_service
+from ..services import content_score as content_score_service
+from ..services import luogu_contests as luogu_contest_service
 from ..services import profile as profile_service
 from ..services.clock import CHINA_TZ, to_china
 
@@ -437,3 +451,342 @@ async def fetch_completed_difficulty(
         "fetched": fetched,
         "missing": still_missing,
     }
+
+
+# ---------- 竞赛奖项 ----------
+CERT_DIR = Path(__file__).resolve().parent.parent / "static" / "uploads" / "certificates"
+CERT_URL_PREFIX = "/assets/uploads/certificates/"
+_ALLOWED_CERT_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+_MAX_CERT_BYTES = 5 * 1024 * 1024
+
+
+def _award_dict(a: Award) -> dict:
+    return {
+        "id": a.id,
+        "student_id": a.student_id,
+        "title": a.title,
+        "activity": a.activity,
+        "award_key": a.award_key,
+        "custom_name": a.custom_name,
+        "custom_award": a.custom_award,
+        "award_label": a.award_label,
+        "level": a.level,
+        "stars": a.stars,
+        "claimed_level": a.claimed_level,
+        "award_date": a.award_date,
+        "certificate": (CERT_URL_PREFIX + a.certificate) if a.certificate else "",
+        "note": a.note,
+        "status": a.status,
+        "review_note": a.review_note,
+        "reviewed_by": a.reviewed_by,
+        "reviewed_at": a.reviewed_at.isoformat() if a.reviewed_at else None,
+        "created_at": a.created_at.isoformat() if a.created_at else None,
+    }
+
+
+def _check_level(level: str) -> str:
+    level = (level or "").strip()
+    if level not in Award.LEVEL_ORDER:
+        raise HTTPException(status_code=400, detail="奖项等级无效")
+    return level
+
+
+def _check_award_date(value: str) -> str:
+    value = (value or "").strip()
+    if value and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise HTTPException(status_code=400, detail="获奖日期格式应为 YYYY-MM-DD")
+    return value
+
+
+async def _save_certificate(upload: UploadFile | None) -> str:
+    if not upload or not upload.filename:
+        return ""
+    ext = Path(upload.filename).suffix.lower()
+    if ext not in _ALLOWED_CERT_EXT:
+        raise HTTPException(status_code=400, detail="证书图片仅支持 jpg / png / webp / gif")
+    data = await upload.read()
+    if not data:
+        return ""
+    if len(data) > _MAX_CERT_BYTES:
+        raise HTTPException(status_code=400, detail="证书图片不能超过 5MB")
+    CERT_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}{ext}"
+    (CERT_DIR / name).write_bytes(data)
+    return f"uploads/certificates/{name}"
+
+
+def _remove_certificate(relative: str) -> None:
+    if not relative:
+        return
+    path = Path(__file__).resolve().parent.parent / "static" / relative
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+@router.get("/awards/options")
+async def award_options():
+    """竞赛活动与奖项下拉选项（官方活动自动评级，其他竞赛由管理员定级）。"""
+    return {
+        "ok": True,
+        "competitions": award_service.COMPETITIONS,
+        "other_key": award_service.OTHER_KEY,
+        "other_awards": award_service.OTHER_AWARD_OPTIONS,
+        "levels": [
+            {"key": lv, "label": award_service.LEVEL_LABEL[lv], "stars": [1, 2, 3]}
+            for lv in award_service.LEVELS
+        ],
+    }
+
+
+@router.get("/awards")
+async def list_my_awards(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    student = await _student_of(session, account)
+    rows = (
+        await session.scalars(
+            select(Award)
+            .where(Award.student_id == student.id)
+            .order_by(Award.award_date.desc(), Award.id.desc())
+        )
+    ).all()
+    approved = [a for a in rows if a.status == Award.STATUS_APPROVED]
+    best = None
+    if approved:
+        # 按「奖牌档位 × 3 + 星级」取最强，兼容早期没有星级的数据
+        best = max(approved, key=lambda a: award_service.level_rank(a.level, a.stars))
+    return {
+        "ok": True,
+        "items": [_award_dict(a) for a in rows],
+        "summary": {
+            "approved_count": len(approved),
+            "pending_count": sum(1 for a in rows if a.status == Award.STATUS_PENDING),
+            "rejected_count": sum(1 for a in rows if a.status == Award.STATUS_REJECTED),
+            "highest_level": best.level if best else "",
+        },
+    }
+
+
+def _resolve_award_fields(
+    activity: str,
+    award_key: str,
+    custom_name: str,
+    custom_award: str,
+) -> dict:
+    """官方活动按活动+奖项自动定级；其他竞赛由管理员审批时定级。"""
+    activity = (activity or "").strip()
+    custom_name = (custom_name or "").strip()
+    custom_award = (custom_award or "").strip()
+    if not activity:
+        raise HTTPException(status_code=400, detail="请选择竞赛活动")
+    if activity == award_service.OTHER_KEY:
+        if not custom_name:
+            raise HTTPException(status_code=400, detail="请填写竞赛名称")
+        if not custom_award:
+            raise HTTPException(status_code=400, detail="请填写奖项名称")
+        return {
+            "activity": activity,
+            "award_key": "",
+            "custom_name": custom_name,
+            "custom_award": custom_award,
+            "title": custom_name,
+            "award_label": custom_award,
+            "level": "",  # 待管理员定级
+            "stars": 0,
+        }
+    comp = award_service.COMPETITION_MAP.get(activity)
+    if comp is None:
+        raise HTTPException(status_code=400, detail="竞赛活动无效")
+    level, stars = award_service.lookup_rating(activity, award_key)
+    if not level:
+        raise HTTPException(status_code=400, detail="请选择有效的奖项")
+    label = f"{comp['label']} {award_service.award_label(activity, award_key)}"
+    return {
+        "activity": activity,
+        "award_key": award_key,
+        "custom_name": "",
+        "custom_award": "",
+        "title": comp["label"],
+        "award_label": label,
+        "level": level,
+        "stars": stars,
+    }
+
+
+async def _apply_award_fields(award: Award, fields: dict) -> None:
+    award.activity = fields["activity"]
+    award.award_key = fields["award_key"]
+    award.custom_name = fields["custom_name"]
+    award.custom_award = fields["custom_award"]
+    award.title = fields["title"]
+    award.award_label = fields["award_label"]
+    award.level = fields["level"]
+    award.stars = fields["stars"]
+    award.claimed_level = fields["level"] or "bronze"
+
+
+@router.post("/awards")
+async def create_my_award(
+    activity: str = Form(""),
+    award_key: str = Form(""),
+    custom_name: str = Form(""),
+    custom_award: str = Form(""),
+    award_date: str = Form(""),
+    note: str = Form(""),
+    certificate: UploadFile | None = File(None),
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    student = await _student_of(session, account)
+    fields = _resolve_award_fields(activity, award_key, custom_name, custom_award)
+    award = Award(
+        student_id=student.id,
+        award_date=_check_award_date(award_date),
+        note=(note or "").strip(),
+        certificate=await _save_certificate(certificate),
+        status=Award.STATUS_PENDING,
+    )
+    await _apply_award_fields(award, fields)
+    session.add(award)
+    await session.commit()
+    return {"ok": True, "message": "奖项已提交，请等待管理员审批"}
+
+
+@router.put("/awards/{award_id}")
+async def update_my_award(
+    award_id: int,
+    activity: str = Form(""),
+    award_key: str = Form(""),
+    custom_name: str = Form(""),
+    custom_award: str = Form(""),
+    award_date: str = Form(""),
+    note: str = Form(""),
+    certificate: UploadFile | None = File(None),
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    student = await _student_of(session, account)
+    award = await session.scalar(
+        select(Award).where(Award.id == award_id, Award.student_id == student.id)
+    )
+    if award is None:
+        raise HTTPException(status_code=404, detail="奖项不存在")
+    if award.status == Award.STATUS_APPROVED:
+        raise HTTPException(status_code=400, detail="已通过的奖项不能自行修改，请联系管理员")
+    fields = _resolve_award_fields(activity, award_key, custom_name, custom_award)
+    new_cert = await _save_certificate(certificate)
+    if new_cert:
+        _remove_certificate(award.certificate)
+        award.certificate = new_cert
+    await _apply_award_fields(award, fields)
+    award.award_date = _check_award_date(award_date)
+    award.note = (note or "").strip()
+    award.status = Award.STATUS_PENDING  # 修改后重新进入审批
+    award.review_note = ""
+    await session.commit()
+    return {"ok": True, "message": "已保存，重新提交审批"}
+
+
+@router.delete("/awards/{award_id}")
+async def delete_my_award(
+    award_id: int,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    student = await _student_of(session, account)
+    award = await session.scalar(
+        select(Award).where(Award.id == award_id, Award.student_id == student.id)
+    )
+    if award is None:
+        raise HTTPException(status_code=404, detail="奖项不存在")
+    if award.status == Award.STATUS_APPROVED:
+        raise HTTPException(status_code=400, detail="已通过的奖项不能自行删除，请联系管理员")
+    cert = award.certificate
+    await session.delete(award)
+    await session.commit()
+    _remove_certificate(cert)
+    return {"ok": True, "message": "奖项已删除"}
+
+
+# ---------- 内容评分与洛谷公开赛 ----------
+
+_LUOGU_SYNC_COOLDOWN = 600  # 同一学生 10 分钟内只允许手动刷新一次
+_LAST_LUOGU_SYNC: dict[int, float] = {}
+
+
+@router.get("/content-score")
+async def get_content_score(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """内容评分总分、分项与明细（证书 / 组内比赛 / 洛谷公开赛）。"""
+    student = await _student_of(session, account)
+    return {"ok": True, **await content_score_service.student_content_score(session, student)}
+
+
+@router.get("/luogu-contests")
+async def list_luogu_contests(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """洛谷官方公开赛自动记录，无需审批。"""
+    student = await _student_of(session, account)
+    rows = (
+        await session.scalars(
+            select(LuoguContestAward)
+            .where(LuoguContestAward.student_id == student.id)
+            .order_by(LuoguContestAward.contest_date.desc(), LuoguContestAward.id.desc())
+        )
+    ).all()
+    return {
+        "ok": True,
+        "items": [
+            {
+                "id": a.id,
+                "contest_id": a.contest_id,
+                "contest_name": a.contest_name,
+                "division": a.division,
+                "rank": a.rank,
+                "participant_count": a.participant_count,
+                "score": a.score,
+                "contest_date": a.contest_date,
+                "level": a.level,
+                "stars": a.stars,
+                "content_score": a.content_score,
+            }
+            for a in rows
+        ],
+    }
+
+
+@router.post("/luogu-contests/sync")
+async def sync_luogu_contests(
+    months: int = 0,
+    scope: str = "",
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """刷新我的洛谷公开赛成绩（低频，10 分钟冷却）。
+
+    scope=month/quarter/year/3years；兼容 months=1/3/12/36，0 表示不限。
+    """
+    student = await _student_of(session, account)
+    now = time.time()
+    last = _LAST_LUOGU_SYNC.get(student.id, 0)
+    if now - last < _LUOGU_SYNC_COOLDOWN:
+        wait = int(_LUOGU_SYNC_COOLDOWN - (now - last))
+        raise HTTPException(status_code=429, detail=f"请 {wait} 秒后再刷新")
+    _LAST_LUOGU_SYNC[student.id] = now
+    months = max(0, min(36, months))
+    scope = scope if scope in luogu_contest_service.SCOPE_LABEL else ""
+    client = LuoguClient()
+    try:
+        result = await luogu_contest_service.sync_student_luogu_contests(
+            client, session, student, months=months, scope=scope
+        )
+    finally:
+        await client.close()
+    return {"ok": True, **result}

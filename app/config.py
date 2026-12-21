@@ -47,3 +47,6 @@ SYNC_RECORD_PAGE_LIMIT = int(os.getenv("SYNC_RECORD_PAGE_LIMIT", "3"))
 
 # 单次洛谷 API 请求超时（秒）。默认 10 秒，避免限流时每个请求干等太久拖垮整批同步。
 LUOGU_TIMEOUT = float(os.getenv("LUOGU_TIMEOUT", "10"))
+
+# 批量同步洛谷公开赛成绩时，单次最多处理的学生数。榜单逐页查询较慢，默认 10 人。
+LUOGU_CONTEST_SYNC_LIMIT = int(os.getenv("LUOGU_CONTEST_SYNC_LIMIT", "10"))

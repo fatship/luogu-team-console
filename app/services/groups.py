@@ -21,12 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import (
     InterestGroup,
     InterestGroupMember,
+    LuoguContestAward,
     Member,
     Student,
     Submission,
     Team,
 )
 from .clock import china_month_start_utc, to_china
+from .content_score import team_content_scores
 from .profile import build_profile, difficulty_band
 from .status import LABELS as STATUS_LABELS, evaluate_practice_status
 
@@ -180,6 +182,10 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
     now = datetime.utcnow()
     month_start = china_month_start_utc()
 
+    # 内容评分（证书 / 组内比赛 / 洛谷公开赛统一折算）
+    score_rows = await team_content_scores(session, [p["student"] for p in people])
+    score_by_uid = {r["uid"]: r for r in score_rows}
+
     # uid -> 该人全部提交（跨团队），下面按 pid / record_id 去重
     subs_by_uid: dict[int, list] = defaultdict(list)
     if all_member_ids:
@@ -264,6 +270,7 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
             "luogu_team_ids": luogu_team_ids,
             "solved_count": solved_map.get(uid, 0),
             "month_solved_count": month_solved_map.get(uid, 0),
+            "content_score": score_by_uid.get(uid, {}).get("total", 0),
             "last_submit_at": last.isoformat() if last else None,
             "last_problem_submit_at": (
                 last_problem_map[uid].isoformat() if uid in last_problem_map else None
@@ -335,4 +342,160 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
         "tag_summary": dict(tag_summary.most_common()),
         "daily": daily,
         "low_active": low_active,
+    }
+
+
+async def group_official_contests(session: AsyncSession, group_id: int) -> dict:
+    """兴趣组学生参加洛谷官方 Rated 公开赛的情况（按 uid 归并）。
+
+    返回三个视角：逐条记录、按学生汇总、按比赛汇总。
+    """
+    people = await get_group_students(session, group_id)
+    empty = {
+        "summary": {
+            "student_count": 0,
+            "participants": 0,
+            "contest_count": 0,
+            "record_count": 0,
+            "bronze_count": 0,
+            "iron_count": 0,
+            "best_rank": None,
+        },
+        "students": [],
+        "contests": [],
+        "records": [],
+    }
+    if not people:
+        return empty
+
+    uid_info = {p["uid"]: p for p in people}
+    student_ids = sorted({sid for p in people for sid in p["student_ids"]})
+    rows = (
+        await session.scalars(
+            select(LuoguContestAward).where(
+                LuoguContestAward.student_id.in_(student_ids)
+            )
+        )
+    ).all()
+
+    # 同一 uid 可能有多份学生档案；同一场比赛按最好名次保留一条。
+    # rank=0 / 0 分是旧版"未上榜"占位记录，不算有效参赛成果，直接排除。
+    best_by_uid: dict[int, dict[int, LuoguContestAward]] = defaultdict(dict)
+    for a in rows:
+        uid = a.luogu_uid
+        if uid not in uid_info:
+            continue
+        if int(a.rank or 0) <= 0 or int(a.score or 0) <= 0:
+            continue
+        cur = best_by_uid[uid].get(a.contest_id)
+        if cur is None or (a.rank > 0 and (cur.rank == 0 or a.rank < cur.rank)):
+            best_by_uid[uid][a.contest_id] = a
+
+    records: list[dict] = []
+    for uid, by_cid in best_by_uid.items():
+        p = uid_info[uid]
+        stu = p["student"]
+        name = stu.name or stu.luogu_name
+        for a in by_cid.values():
+            records.append(
+                {
+                    "student_id": stu.id,
+                    "luogu_uid": uid,
+                    "name": name,
+                    "grade": stu.grade,
+                    "class_name": stu.class_name,
+                    "team_name": "、".join(t.name for _, t in p["teams"]),
+                    "contest_id": a.contest_id,
+                    "contest_name": a.contest_name,
+                    "division": a.division,
+                    "rank": a.rank,
+                    "participant_count": a.participant_count,
+                    "score": a.score,
+                    "contest_date": a.contest_date,
+                    "level": a.level,
+                    "stars": a.stars,
+                    "points": a.content_score,
+                }
+            )
+    records.sort(
+        key=lambda r: (
+            r["contest_date"] or "",
+            -(r["rank"] or 0),
+            r["name"],
+        ),
+        reverse=True,
+    )
+
+    students: list[dict] = []
+    for uid, by_cid in best_by_uid.items():
+        if not by_cid:
+            continue
+        p = uid_info[uid]
+        stu = p["student"]
+        mine = list(by_cid.values())
+        ranked = [a.rank for a in mine if a.rank > 0]
+        students.append(
+            {
+                "luogu_uid": uid,
+                "name": stu.name or stu.luogu_name,
+                "grade": stu.grade,
+                "class_name": stu.class_name,
+                "team_name": "、".join(t.name for _, t in p["teams"]),
+                "contest_count": len(mine),
+                "best_rank": min(ranked) if ranked else None,
+                "bronze_count": sum(1 for a in mine if a.level == "bronze"),
+                "iron_count": sum(1 for a in mine if a.level == "iron"),
+                "total_points": sum(a.content_score for a in mine),
+            }
+        )
+    students.sort(key=lambda s: (-s["total_points"], s["best_rank"] or 99999, s["name"]))
+
+    contests_map: dict[int, dict] = {}
+    for r in records:
+        c = contests_map.setdefault(
+            r["contest_id"],
+            {
+                "contest_id": r["contest_id"],
+                "contest_name": r["contest_name"],
+                "division": r["division"],
+                "contest_date": r["contest_date"],
+                "participant_count": r["participant_count"],
+                "participants": [],
+            },
+        )
+        c["participants"].append(
+            {
+                "name": r["name"],
+                "luogu_uid": r["luogu_uid"],
+                "rank": r["rank"],
+                "score": r["score"],
+                "level": r["level"],
+                "stars": r["stars"],
+            }
+        )
+    contests = sorted(
+        contests_map.values(),
+        key=lambda c: (c["contest_date"] or "", c["contest_id"]),
+        reverse=True,
+    )
+    for c in contests:
+        c["participants"].sort(
+            key=lambda p: (p["rank"] or 99999, p["name"])
+        )
+        c["group_count"] = len(c["participants"])
+
+    all_ranks = [r["rank"] for r in records if r["rank"] > 0]
+    return {
+        "summary": {
+            "student_count": sum(1 for uid, by in best_by_uid.items() if by),
+            "participants": len(uid_info),
+            "contest_count": len(contests),
+            "record_count": len(records),
+            "bronze_count": sum(1 for r in records if r["level"] == "bronze"),
+            "iron_count": sum(1 for r in records if r["level"] == "iron"),
+            "best_rank": min(all_ranks) if all_ranks else None,
+        },
+        "students": students,
+        "contests": contests,
+        "records": records,
     }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=19" />
+  <link rel="stylesheet" href="/assets/styles.css?v=29" />
 </head>
 <body>
   <header class="topbar">
@@ -30,6 +30,8 @@
     <button class="nav-btn" data-page="members">👥 成员管理</button>
     <button class="nav-btn" data-page="profile">🧠 成员算法画像</button>
     <button class="nav-btn" data-page="stats">📊 做题时间统计</button>
+    <button class="nav-btn" data-page="awards">🏅 奖项管理</button>
+    <button class="nav-btn" data-page="scoreboard">📊 内容评分排名</button>
     <button class="nav-btn" data-page="ops">⚙️ 更新操作</button>
     <div class="global-filter">
       <label>活跃度：</label>
@@ -190,6 +192,11 @@
         </div>
       </section>
       <section class="panel">
+        <h2>内容评分 <span class="hint-inline" id="adminContentScore"></span></h2>
+        <div id="adminContentBreakdown" class="score-breakdown"></div>
+        <div class="hint">证书、组内比赛名次、洛谷官方公开赛成绩统一折算；洛谷公开赛成绩由系统自动记录，无需审批。</div>
+      </section>
+      <section class="panel">
         <h2>全班算法热度 <span class="hint-inline">按完成题目数统计</span></h2>
         <div id="teamTagCloud" class="tag-cloud"></div>
       </section>
@@ -238,6 +245,60 @@
       </section>
     </section>
 
+    <!-- ========== 奖项管理 ========== -->
+    <section class="page hidden" id="page-awards">
+      <section class="panel">
+        <h2>竞赛奖项审批 <span class="hint-inline" id="awardSummary"></span></h2>
+        <div class="filter-row">
+          <label>状态：</label>
+          <select id="awardStatusFilter">
+            <option value="pending">待审批</option>
+            <option value="approved">已通过</option>
+            <option value="rejected">已驳回</option>
+            <option value="">全部</option>
+          </select>
+          <button class="mini" id="refreshAwards">刷新</button>
+          <span class="hint-inline" id="awardCount"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="student-table">
+            <thead><tr>
+              <th>学生</th><th>竞赛活动</th><th>具体奖项</th><th>最终评级</th><th>申报评级</th><th>获奖日期</th><th>证书</th><th>状态</th><th>操作</th>
+            </tr></thead>
+            <tbody id="awardsBody"></tbody>
+          </table>
+        </div>
+        <div class="hint">CCF 官方竞赛由学生下拉选择活动与奖项，系统按统一标准自动评级（显示在「申报评级」列）；其他竞赛需学生自填名称与奖项，由管理员审批时定级。审批可修正奖牌与星级，只有通过审批的奖项才会在学生端荣誉角落与成果墙展示；驳回后学生可修改并重新提交。</div>
+      </section>
+    </section>
+
+    <!-- ========== 内容评分排名 ========== -->
+    <section class="page hidden" id="page-scoreboard">
+      <section class="panel">
+        <h2>内容评分排名 <span class="hint-inline" id="scoreboardMeta"></span></h2>
+        <div class="filter-row">
+          <label>排序：</label>
+          <select id="scoreboardSort">
+            <option value="total">总分</option>
+            <option value="certificates">证书分</option>
+            <option value="group_contests">组内比赛分</option>
+            <option value="luogu_contests">洛谷公开赛分</option>
+          </select>
+          <button class="mini" id="refreshScoreboard">刷新</button>
+          <span class="hint-inline">点击学生姓名可查看画像</span>
+        </div>
+        <div class="table-wrap">
+          <table class="student-table">
+            <thead><tr>
+              <th>排名</th><th>学生</th><th>总分</th><th>证书</th><th>组内比赛</th><th>洛谷公开赛</th><th>成果数</th><th>操作</th>
+            </tr></thead>
+            <tbody id="scoreboardBody"></tbody>
+          </table>
+        </div>
+        <div class="hint">内容评分 = 已认证证书 + 组内比赛名次 + 洛谷官方公开赛成绩，按总分从高到低排列；同名次按姓名排序。</div>
+      </section>
+    </section>
+
     <!-- ========== 更新操作 ========== -->
     <section class="page hidden" id="page-ops">
       <section class="panel">
@@ -264,8 +325,12 @@
           <button data-sync="submissions" class="primary">🔄 同步练习状态</button>
           <button data-sync="snapshots">生成成绩快照</button>
           <button data-sync="evaluate">运行状态监控</button>
+          <button data-sync="luogu-contests" data-scope="month">🏆 同步本月公开赛</button>
+          <button data-sync="luogu-contests" data-scope="quarter">🏆 同步三月内公开赛</button>
+          <button data-sync="luogu-contests" data-scope="year">🏆 同步本年度公开赛</button>
+          <button data-sync="luogu-contests" data-scope="3years">🏆 同步三年内公开赛</button>
         </div>
-        <div class="hint" id="syncHint">「同步练习状态」按上面的范围拉取学生洛谷题库近期提交，生成难度与算法统计。</div>
+        <div class="hint" id="syncHint">「同步练习状态」按上面的范围拉取学生洛谷题库近期提交，生成难度与算法统计。「同步洛谷公开赛」按官方 Rated Div.1~4 比赛自动记录成绩，榜单查到前 1500 名，串行限速较慢，单次最多 10 名学生，后台执行。</div>
       </section>
 
       <div class="grid-2">
@@ -408,6 +473,31 @@
     </div>
   </div>
 
+  <!-- 奖项审批弹窗 -->
+  <div id="awardModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>审批竞赛奖项</h3>
+      <div id="awardModalInfo" class="hint">加载中…</div>
+      <label>最终奖牌（可修正申报评级）</label>
+      <select id="awardReviewLevel">
+        <option value="diamond">💎 钻石</option><option value="gold">🥇 金牌</option>
+        <option value="silver">🥈 银牌</option><option value="bronze">🥉 铜牌</option>
+        <option value="iron">⚙️ 铁牌</option>
+      </select>
+      <label>星级</label>
+      <select id="awardReviewStars">
+        <option value="1">★</option><option value="2">★★</option><option value="3">★★★</option>
+      </select>
+      <label>审批意见</label>
+      <textarea id="awardReviewNote" placeholder="可填写通过说明或驳回原因"></textarea>
+      <div class="modal-actions">
+        <button class="mini" id="cancelAwardReview">取消</button>
+        <button class="mini danger" id="rejectAward">驳回</button>
+        <button class="primary" id="approveAward">通过</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 修改管理员密码弹窗 -->
   <div id="pwdModal" class="modal hidden">
     <div class="modal-card">
@@ -432,6 +522,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=19"></script>
+  <script src="/assets/app.js?v=29"></script>
 </body>
 </html>

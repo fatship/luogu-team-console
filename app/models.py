@@ -357,3 +357,89 @@ class InterestGroupMember(Base):
         ForeignKey("students.id"), index=True
     )
     joined_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Award(Base):
+    """学生竞赛奖项：学生申报 → 教练审批 → 学生端荣誉展示。
+
+    level 存最终生效等级（审批时可修正），claimed_level 保留学生自报等级。
+    status: pending（待审批）/ approved（已通过）/ rejected（已驳回）。
+    证书图片存相对路径，文件落在 app/static/uploads/certificates/ 下。
+    """
+
+    __tablename__ = "awards"
+
+    LEVEL_DIAMOND = "diamond"
+    LEVEL_GOLD = "gold"
+    LEVEL_SILVER = "silver"
+    LEVEL_BRONZE = "bronze"
+    LEVEL_IRON = "iron"
+    LEVEL_ORDER = (LEVEL_DIAMOND, LEVEL_GOLD, LEVEL_SILVER, LEVEL_BRONZE, LEVEL_IRON)
+
+    STATUS_PENDING = "pending"
+    STATUS_APPROVED = "approved"
+    STATUS_REJECTED = "rejected"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(
+        ForeignKey("students.id"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), default="")  # 竞赛名称（其他竞赛时学生填写）
+    # v0.9：竞赛活动 key 与奖项 key（官方活动下拉选择，自动定级）
+    activity: Mapped[str] = mapped_column(String(50), default="", index=True)
+    award_key: Mapped[str] = mapped_column(String(50), default="")
+    # 其他竞赛的展示名称与奖项名称（非 CCF 官方活动）
+    custom_name: Mapped[str] = mapped_column(String(200), default="")
+    custom_award: Mapped[str] = mapped_column(String(100), default="")
+    # 展示用完整奖项名，如「NOIP 一等奖」「CSP-S 一级」
+    award_label: Mapped[str] = mapped_column(String(200), default="")
+    level: Mapped[str] = mapped_column(String(20), default=LEVEL_BRONZE, index=True)
+    stars: Mapped[int] = mapped_column(Integer, default=1)  # 星级 1~3
+    claimed_level: Mapped[str] = mapped_column(String(20), default=LEVEL_BRONZE)
+    award_date: Mapped[str] = mapped_column(String(20), default="")  # YYYY-MM-DD
+    certificate: Mapped[str] = mapped_column(String(300), default="")  # 相对路径
+    note: Mapped[str] = mapped_column(Text, default="")  # 学生说明
+    status: Mapped[str] = mapped_column(
+        String(20), default=STATUS_PENDING, index=True
+    )
+    review_note: Mapped[str] = mapped_column(Text, default="")  # 审批意见
+    reviewed_by: Mapped[str] = mapped_column(String(100), default="")
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class LuoguContestAward(Base):
+    """洛谷官方 Rated 公开赛（Div.1~4）自动记录。
+
+    数据来源：用户等级分历史 + 比赛排行榜前几页；按 Division 与名次
+    自动评为铜牌/铁牌 1~3 星，无需教练审批，直接进学生成果墙。
+    """
+
+    __tablename__ = "luogu_contest_awards"
+    __table_args__ = (
+        UniqueConstraint("student_id", "contest_id", name="uq_luogu_contest_student"),
+    )
+
+    LEVEL_BRONZE = "bronze"
+    LEVEL_IRON = "iron"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    luogu_uid: Mapped[int] = mapped_column(index=True)
+    contest_id: Mapped[int] = mapped_column(index=True)
+    contest_name: Mapped[str] = mapped_column(String(300), default="")
+    division: Mapped[int] = mapped_column(Integer, default=4)
+    rank: Mapped[int] = mapped_column(Integer, default=0)  # 0 表示未进入榜单前 N
+    participant_count: Mapped[int] = mapped_column(Integer, default=0)
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    contest_date: Mapped[str] = mapped_column(String(20), default="")  # YYYY-MM-DD
+    level: Mapped[str] = mapped_column(String(20), default=LEVEL_IRON, index=True)
+    stars: Mapped[int] = mapped_column(Integer, default=1)
+    content_score: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )

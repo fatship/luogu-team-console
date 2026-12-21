@@ -237,11 +237,68 @@ class LuoguClient:
     async def get_contest(self, contest_id: int) -> dict:
         return self._unwrap(await self._get(f"/contest/{contest_id}", lentille=True))
 
+    async def get_user_data(self, uid: int) -> dict:
+        """用户主页数据，含 elo 等级分历史（每项带 contest id/名称/时间）。"""
+        return self._unwrap(await self._get(f"/user/{uid}", lentille=True))
+
+    async def get_contest_list(self, page: int = 1, public: int = 1) -> dict:
+        """比赛列表。public=1 官方比赛，2 团队公开赛，4 个人公开赛。"""
+        return self._unwrap(
+            await self._get(
+                "/contest/list",
+                lentille=True,
+                params={"page": page, "public": public},
+            )
+        )
+
     async def get_contest_scoreboard(self, contest_id: int, page: int = 1) -> dict:
         """比赛排行榜（含各选手每题得分）。"""
         return await self._get(
             f"/fe/api/contest/scoreboard/{contest_id}", params={"page": page}
         )
+
+    async def get_scoreboard_url(self, contest_id: int) -> str:
+        """取完整榜单二进制包的下载地址。
+
+        洛谷比赛页排行榜搜索框"秒查 UID"的原理：前端拿到 scoreboardUrl 后
+        下载整份二进制榜单在本地过滤。本接口返回该地址，一次下载即可拿到
+        全场所有选手的精确名次，无需逐页翻页。
+        """
+        data = self._unwrap(
+            await self._get(
+                f"/contest/{contest_id}/scoreboard", lentille=True
+            )
+        )
+        return (data or {}).get("scoreboardUrl") or ""
+
+    async def get_contest_scoreboard_bundle(self, scoreboard_url: str) -> bytes:
+        """下载 scoreboardUrl 指向的二进制榜单。
+
+        榜单可能需要生成，洛谷会先返回 202；按前端逻辑最多重试 5 次，
+        前两次间隔 5 秒。返回原始字节，交给 scoreboard 模块解码。
+        """
+        from .scoreboard import decode_scoreboard  # noqa: F401  确保模块可用
+
+        for attempt in range(5):
+            resp = await self._client.get(
+                scoreboard_url,
+                headers={"x-lentille-request": "content-only"},
+            )
+            if resp.status_code == 202:
+                if attempt < 2:
+                    await asyncio.sleep(5)
+                    continue
+                raise TimeoutError("比赛榜单仍在生成，请稍后再试")
+            resp.raise_for_status()
+            return resp.content
+        raise TimeoutError("比赛榜单仍在生成，请稍后再试")
+
+    async def get_full_scoreboard(self, contest_id: int):
+        """一步到位：取下载地址并下载完整榜单二进制。"""
+        url = await self.get_scoreboard_url(contest_id)
+        if not url:
+            return None
+        return await self.get_contest_scoreboard_bundle(url)
 
     async def get_problem(self, pid: str) -> dict:
         data = self._unwrap(await self._get(f"/problem/{pid}", lentille=True))

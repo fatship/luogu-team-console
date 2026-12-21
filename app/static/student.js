@@ -16,8 +16,9 @@ function toast(msg) {
 }
 
 async function api(path, opts = {}) {
+  const isForm = typeof FormData !== "undefined" && opts.body instanceof FormData;
   const res = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
+    headers: isForm ? {} : { "Content-Type": "application/json" },
     ...opts,
   });
   const data = await res.json().catch(() => ({}));
@@ -78,6 +79,8 @@ function showTab(tab) {
   $$(".page").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + tab));
   if (tab === "profile") loadProfile();
   if (tab === "completed") loadCompleted(CURRENT_MONTH);
+  if (tab === "apply" || tab === "awards") loadAwards();
+  if (tab === "awards") loadContentScore();
 }
 
 // ---------- 首次设置 ----------
@@ -385,6 +388,268 @@ function bindCompleted() {
   renderLegend();
 }
 
+// ---------- 竞赛奖项 ----------
+const MEDAL_LABEL = { diamond: "钻石", gold: "金牌", silver: "银牌", bronze: "铜牌", iron: "铁牌", active: "活跃" };
+const MEDAL_EMOJI = { diamond: "💎", gold: "🥇", silver: "🥈", bronze: "🥉", iron: "⚙️", active: "📈" };
+const MEDAL_ORDER = ["diamond", "gold", "silver", "bronze", "iron", "active"];
+const AWARD_STATUS = { pending: "待审批", approved: "已通过", rejected: "已驳回" };
+let _myAwards = [];
+let _awardOptions = null;
+
+function starsText(stars) { return "★".repeat(Math.max(0, Math.min(3, stars || 0))); }
+function rankOf(a) {
+  const idx = MEDAL_ORDER.indexOf(a.level);
+  return (idx < 0 ? 0 : (5 - idx)) * 3 + Math.max(1, a.stars || 1);
+}
+function ratingText(a) {
+  if (!a.level) return "待定级";
+  return `${MEDAL_LABEL[a.level] || a.level} ${starsText(a.stars)}`;
+}
+
+function renderHonorCorner(summary) {
+  const corner = $("#honorCorner");
+  if (!corner) return;
+  const count = summary.approved_count || 0;
+  corner.classList.toggle("hidden", count === 0);
+  $("#honorCount").textContent = String(count);
+  $("#honorMedal").textContent = MEDAL_EMOJI[summary.highest_level] || "🏅";
+  corner.title = count
+    ? `最高：${MEDAL_LABEL[summary.highest_level] || "—"}，共 ${count} 枚奖牌`
+    : "暂无已通过奖项";
+}
+
+// 成果墙：按获奖日期倒序的时间线，只展示已通过奖项
+function renderAwardWall(items) {
+  const wall = $("#awardWall");
+  const approved = items.filter(a => a.status === "approved")
+    .sort((a, b) => (b.award_date || "").localeCompare(a.award_date || ""));
+  $("#awardWallSummary").textContent = `已认证 ${approved.length} 项`;
+  if (!approved.length) {
+    wall.innerHTML = `<div class="hint">还没有已通过的奖项。到「奖项申报」提交并通过审批后，奖牌会展示在这里。</div>`;
+    return;
+  }
+  wall.innerHTML = approved.map((a, i) => `
+    <div class="timeline-item">
+      <div class="timeline-dot medal-${esc(a.level)}">${MEDAL_EMOJI[a.level] || "🏅"}</div>
+      <div class="timeline-body">
+        <div class="timeline-head">
+          <b>${esc(a.award_label || a.title)}</b>
+          <span class="medal-tag medal-${esc(a.level)}">${esc(ratingText(a))}</span>
+        </div>
+        <div class="sub">${esc(a.award_date || "日期未填")}</div>
+        ${a.note ? `<div class="sub">${esc(a.note)}</div>` : ""}
+        ${a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看证书</a>` : ""}
+      </div>
+    </div>`).join("");
+}
+
+// 领奖台：已通过奖项按等级+星级取前三，不足则空置
+function renderAwardPodium(items) {
+  const podium = $("#awardPodium");
+  if (!podium) return;
+  const approved = items.filter(a => a.status === "approved")
+    .sort((a, b) => rankOf(b) - rankOf(a) || (b.award_date || "").localeCompare(a.award_date || ""))
+    .slice(0, 3);
+  const slots = [1, 0, 2]; // 视觉顺序：2 名、1 名、3 名
+  podium.innerHTML = slots.map(pos => {
+    const a = approved[pos];
+    if (!a) {
+      return `<div class="podium-slot podium-${pos + 1} empty">
+        <div class="podium-medal">—</div>
+        <div class="podium-name">空置</div>
+        <div class="podium-base">${pos + 1}</div>
+      </div>`;
+    }
+    return `<div class="podium-slot podium-${pos + 1} medal-${esc(a.level)}" title="${esc(a.award_label || a.title)}">
+      <div class="podium-medal">${MEDAL_EMOJI[a.level] || "🏅"}<span class="podium-stars">${starsText(a.stars)}</span></div>
+      <div class="podium-name">${esc(a.award_label || a.title)}</div>
+      <div class="podium-base">${pos + 1}</div>
+    </div>`;
+  }).join("");
+}
+
+function renderAwardList(items) {
+  const box = $("#awardList");
+  if (!items.length) {
+    box.innerHTML = `<div class="hint">还没有奖项记录，先在上方表单提交一条吧。</div>`;
+    return;
+  }
+  box.innerHTML = items.map(a => {
+    const stCls = a.status === "approved" ? "ok" : a.status === "rejected" ? "danger" : "warning";
+    const cert = a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看证书</a>` : "";
+    const actions = a.status === "approved"
+      ? `<span class="hint-inline">已通过，不可自行修改</span>`
+      : `<button class="mini" onclick="editAward(${a.id})">编辑</button><button class="mini danger" onclick="removeAward(${a.id})">删除</button>`;
+    return `<div class="award-row">
+      <div class="award-row-icon">${MEDAL_EMOJI[a.level] || "🏅"}</div>
+      <div class="award-row-main">
+        <div class="award-row-title">${esc(a.award_label || a.title)} <span class="tag ${stCls}">${esc(AWARD_STATUS[a.status] || a.status)}</span></div>
+        <div class="sub">${esc(ratingText(a))} · ${esc(a.award_date || "日期未填")} ${cert}</div>
+        ${a.note ? `<div class="sub">${esc(a.note)}</div>` : ""}
+        ${a.review_note ? `<div class="sub">审批意见：${esc(a.review_note)}</div>` : ""}
+      </div>
+      <div class="award-row-actions">${actions}</div>
+    </div>`;
+  }).join("");
+}
+
+async function loadAwards() {
+  const data = await api("/api/student/awards");
+  if (!data.ok) return;
+  _myAwards = data.items || [];
+  renderHonorCorner(data.summary || {});
+  renderAwardWall(_myAwards);
+  renderAwardPodium(_myAwards);
+  renderAwardList(_myAwards);
+}
+
+// ---------- 内容评分与洛谷公开赛 ----------
+async function loadContentScore() {
+  const data = await api("/api/student/content-score");
+  if (!data.ok) return;
+  $("#contentScoreTotal").textContent = `${data.total} 分`;
+  const b = data.breakdown || {};
+  $("#contentScoreBreakdown").innerHTML = [
+    ["已认证证书", b.certificates || 0],
+    ["组内比赛名次", b.group_contests || 0],
+    ["洛谷公开赛", b.luogu_contests || 0],
+  ].map(([label, value]) => `<div class="score-item"><span>${esc(label)}</span><b>${value}</b></div>`).join("");
+  renderLuoguContests(data.luogu_contests || []);
+}
+
+function renderLuoguContests(items) {
+  const box = $("#luoguContestList");
+  if (!box) return;
+  $("#luoguContestCount").textContent = `共 ${items.length} 条`;
+  if (!items.length) {
+    box.innerHTML = `<div class="hint">暂无记录。点击下方按钮从洛谷同步。</div>`;
+    return;
+  }
+  box.innerHTML = items.map(a => {
+    const rank = a.rank > 0 ? `第 ${a.rank} / ${a.participant_count || "?"} 名` : "未参赛 / 0 分";
+    return `<div class="luogu-contest-row">
+      <div class="luogu-contest-main">
+        <b>${esc(a.contest_name)}</b>
+        <div class="sub">Div.${a.division} · ${esc(rank)} · ${esc(a.contest_date || "日期未记录")}${a.score ? ` · ${a.score} 分` : ""}</div>
+      </div>
+      <span class="medal-tag medal-${esc(a.level)}">${MEDAL_EMOJI[a.level] || "🏅"} ${esc(MEDAL_LABEL[a.level] || a.level)}${"★".repeat(a.stars || 1)}</span>
+      <span class="score-chip">+${a.points}</span>
+    </div>`;
+  }).join("");
+}
+
+function currentActivity() {
+  return _awardOptions ? _awardOptions.competitions.find(c => c.key === $("#awardActivity").value) : null;
+}
+
+function updateAwardOptionsUI() {
+  const comp = currentActivity();
+  const other = $("#awardActivity").value === (_awardOptions ? _awardOptions.other_key : "__other__");
+  $("#activityNote").textContent = comp ? (comp.note || "") : "";
+  $("#otherFields").classList.toggle("hidden", !other);
+  const keySel = $("#awardKey");
+  if (other) {
+    keySel.innerHTML = `<option value="">其他竞赛无需选择</option>`;
+    const ca = $("#awardCustomAward");
+    if (ca.options.length <= 1) {
+      ca.innerHTML = `<option value="">请选择</option>` +
+        (_awardOptions.other_awards || []).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+    }
+    $("#awardRatingPreview").textContent = "其他竞赛的等级由管理员审批时确定";
+    return;
+  }
+  if (!comp) {
+    keySel.innerHTML = `<option value="">请先选择竞赛活动</option>`;
+    $("#awardRatingPreview").textContent = "选择活动与奖项后，系统自动显示评级";
+    return;
+  }
+  keySel.innerHTML = `<option value="">请选择具体奖项</option>` +
+    comp.awards.map(a => `<option value="${esc(a.key)}">${esc(a.label)}</option>`).join("");
+  updateRatingPreview();
+}
+
+function updateRatingPreview() {
+  const comp = currentActivity();
+  const key = $("#awardKey").value;
+  if (!comp || !key) {
+    $("#awardRatingPreview").textContent = "选择活动与奖项后，系统自动显示评级";
+    return;
+  }
+  const aw = comp.awards.find(a => a.key === key);
+  if (!aw) return;
+  $("#awardRatingPreview").innerHTML =
+    `系统自动评级：<span class="medal-tag medal-${esc(aw.level)}">${esc(MEDAL_LABEL[aw.level])} ${"★".repeat(aw.stars)}</span>`;
+}
+
+async function loadAwardOptions() {
+  if (_awardOptions) return;
+  _awardOptions = await api("/api/student/awards/options");
+  $("#awardActivity").innerHTML = `<option value="">请选择竞赛活动</option>` +
+    _awardOptions.competitions.map(c => `<option value="${esc(c.key)}">${esc(c.label)}</option>`).join("");
+}
+
+function resetAwardForm() {
+  $("#awardId").value = "";
+  $("#awardActivity").value = "";
+  $("#awardKey").value = "";
+  $("#awardCustomName").value = "";
+  $("#awardCustomAward").value = "";
+  $("#awardDate").value = "";
+  $("#awardCert").value = "";
+  $("#awardNote").value = "";
+  $("#awardSubmitBtn").textContent = "提交审批";
+  updateAwardOptionsUI();
+}
+
+function editAward(id) {
+  const a = _myAwards.find(x => x.id === id);
+  if (!a) return;
+  $("#awardId").value = String(a.id);
+  $("#awardActivity").value = a.activity || "";
+  updateAwardOptionsUI();
+  $("#awardKey").value = a.award_key || "";
+  $("#awardCustomName").value = a.custom_name || "";
+  $("#awardCustomAward").value = a.custom_award || "";
+  updateRatingPreview();
+  $("#awardDate").value = a.award_date || "";
+  $("#awardNote").value = a.note || "";
+  $("#awardCert").value = "";
+  $("#awardSubmitBtn").textContent = "保存并重新提交";
+  $("#awardForm").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function removeAward(id) {
+  if (!confirm("确认删除这条奖项记录？")) return;
+  const data = await api(`/api/student/awards/${id}`, { method: "DELETE" });
+  toast(data.message || "已删除");
+  loadAwards();
+}
+
+function bindAwardForm() {
+  $("#awardActivity").addEventListener("change", updateAwardOptionsUI);
+  $("#awardKey").addEventListener("change", updateRatingPreview);
+  $("#awardForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = $("#awardId").value;
+    const form = new FormData();
+    form.append("activity", $("#awardActivity").value);
+    form.append("award_key", $("#awardKey").value);
+    form.append("custom_name", $("#awardCustomName").value.trim());
+    form.append("custom_award", $("#awardCustomAward").value);
+    form.append("award_date", $("#awardDate").value || "");
+    form.append("note", $("#awardNote").value || "");
+    const file = $("#awardCert").files[0];
+    if (file) form.append("certificate", file);
+    const data = await api(
+      id ? `/api/student/awards/${id}` : "/api/student/awards",
+      { method: id ? "PUT" : "POST", body: form }
+    );
+    toast(data.message || (id ? "已保存" : "已提交"));
+    if (data.ok) { resetAwardForm(); loadAwards(); }
+  });
+  $("#resetAwardForm").addEventListener("click", resetAwardForm);
+}
+
 // ---------- 初始化 ----------
 async function init() {
   ME = await api("/api/student/me");
@@ -421,6 +686,33 @@ async function init() {
   fillInfo();
   bindInfo();
   bindCompleted();
+  bindAwardForm();
+  const bindLuoguSync = (id, scope) => {
+    const btn = $(id);
+    if (!btn) return;
+    const label = btn.textContent;
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "同步中…";
+      try {
+        const data = await api(`/api/student/luogu-contests/sync?scope=${encodeURIComponent(scope)}`, { method: "POST" });
+        toast(data.ok ? `同步完成，新增 ${data.created || 0} 条、重扫 ${data.updated || 0} 条` : (data.detail || "同步失败"));
+        await loadContentScore();
+      } catch (e) {
+        toast(e.message || "同步失败");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    });
+  };
+  bindLuoguSync("#syncLuoguMonth", "month");
+  bindLuoguSync("#syncLuogu3Months", "quarter");
+  bindLuoguSync("#syncLuoguYear", "year");
+  bindLuoguSync("#syncLuogu3Years", "3years");
+  await loadAwardOptions();
+  resetAwardForm();
+  loadAwards();
   $$("#studentNav .nav-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
   showTab("info");
   CURRENT_MONTH = currentMonth();

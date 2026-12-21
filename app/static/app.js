@@ -154,6 +154,8 @@ const PAGE_LOADERS = {
   members: loadMembersPage,
   profile: loadProfilePage,
   stats: loadStatsPage,
+  awards: loadAwardsPage,
+  scoreboard: loadScoreboardPage,
   ops: loadOpsPage,
 };
 
@@ -673,13 +675,26 @@ function renderProfile(p, name) {
 async function loadOneProfile() {
   const uid = $("#profileStudent").value;
   const view = $("#profileView");
-  if (!uid) { view.innerHTML = `<div class="hint">请选择一位学生。</div>`; return; }
+  if (!uid) {
+    view.innerHTML = `<div class="hint">请选择一位学生。</div>`;
+    $("#adminContentScore").textContent = "—";
+    $("#adminContentBreakdown").innerHTML = "";
+    return;
+  }
   const name = $("#profileStudent").selectedOptions[0]?.textContent || "该学生";
   $("#profileMeta").textContent = "加载中（首次需补全标签，稍慢）…";
   view.innerHTML = `<div class="hint">加载中…</div>`;
   const p = await api(`/students/${uid}/profile`);
   $("#profileMeta").textContent = "";
   renderProfile(p, name);
+  const cs = await api(`/students/${uid}/content-score`);
+  $("#adminContentScore").textContent = `${(cs.total || 0)} 分`;
+  const b = cs.breakdown || {};
+  $("#adminContentBreakdown").innerHTML = [
+    ["已认证证书", b.certificates || 0],
+    ["组内比赛名次", b.group_contests || 0],
+    ["洛谷公开赛", b.luogu_contests || 0],
+  ].map(([label, value]) => `<div class="score-item"><span>${esc(label)}</span><b>${value}</b></div>`).join("");
 }
 
 async function loadTeamTags(activeUids) {
@@ -1011,7 +1026,8 @@ async function deleteOneGroup(id, name) {
 let _currentGroupId = null;
 let _groupLearnData = null;
 let _groupContestData = null;
-let _groupTab = "learn";  // learn | contest
+let _groupOfficialData = null;
+let _groupTab = "learn";  // learn | contest | official
 
 async function openGroupDashboard(id, name, tab = "learn") {
   const panel = $("#groupDashPanel");
@@ -1020,12 +1036,14 @@ async function openGroupDashboard(id, name, tab = "learn") {
   panel.scrollIntoView({ behavior: "smooth", block: "start" });
   _currentGroupId = id;
   _groupTab = tab;
-  const [learn, contest] = await Promise.all([
+  const [learn, contest, official] = await Promise.all([
     api(`/groups/${id}/dashboard?low_days=14`),
     api(`/groups/${id}/contests`),
+    api(`/groups/${id}/luogu-contests`),
   ]);
   _groupLearnData = learn;
   _groupContestData = contest;
+  _groupOfficialData = official;
   renderGroupDash();
 }
 
@@ -1035,10 +1053,12 @@ function renderGroupDash() {
     <div class="tabs group-tabs">
       <button class="tab ${_groupTab === 'learn' ? 'active' : ''}" onclick="switchGroupTab('learn')">📈 学习概览</button>
       <button class="tab ${_groupTab === 'contest' ? 'active' : ''}" onclick="switchGroupTab('contest')">🏆 团队比赛统计</button>
+      <button class="tab ${_groupTab === 'official' ? 'active' : ''}" onclick="switchGroupTab('official')">🥇 官方比赛参与</button>
     </div>`;
   $("#groupDash").innerHTML = tabs + `<div id="groupTabContent"></div>`;
   if (_groupTab === "learn") renderGroupLearn(_groupLearnData);
-  else renderGroupContest(_groupContestData);
+  else if (_groupTab === "contest") renderGroupContest(_groupContestData);
+  else renderGroupOfficial(_groupOfficialData);
 }
 
 function switchGroupTab(tab) {
@@ -1046,25 +1066,76 @@ function switchGroupTab(tab) {
   renderGroupDash();
 }
 
+const GROUP_STATUS_CLASS = { "积极": "ok", "待提升": "warning", "消极练习": "danger", "无自主练习": "grad" };
+let _groupMemberSort = "solved_count";
+let _groupMemberDir = "desc";
+
+function renderGroupMemberTable() {
+  const d = _groupLearnData;
+  if (!d) return;
+  const box = $("#groupMemberBody");
+  if (!box) return;
+  const q = ($("#groupMemberSearch")?.value || "").trim().toLowerCase();
+  let members = d.members || [];
+  if (q) members = members.filter(m =>
+    [m.name, m.luogu_name, m.class_name, m.team_name].some(x => (x || "").toLowerCase().includes(q)));
+  const key = _groupMemberSort;
+  members = [...members].sort((a, b) => {
+    const av = a[key] ?? 0, bv = b[key] ?? 0;
+    if (typeof av === "string") return _groupMemberDir === "desc" ? bv.localeCompare(av) : av.localeCompare(bv);
+    return _groupMemberDir === "desc" ? bv - av : av - bv;
+  });
+  box.innerHTML = members.map(m => `<tr>
+    <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
+    <td>${esc(m.grade || "待确定")} · ${esc(m.class_name)}</td>
+    <td>${esc(m.team_name)}</td>
+    <td><b>${m.solved_count}</b></td>
+    <td><b>${m.month_solved_count ?? 0}</b></td>
+    <td><b style="color:var(--brand)">${m.content_score ?? 0}</b></td>
+    <td class="sub">${m.last_submit_at ? fmtTime(m.last_submit_at) : '从未提交'}</td>
+    <td class="sub">${m.last_problem_submit_at ? fmtTime(m.last_problem_submit_at) : '从未提交'}</td>
+    <td><span class="tag ${GROUP_STATUS_CLASS[m.practice_status_label] || 'warning'}">${esc(m.practice_status_label || '待确定')}</span></td>
+  </tr>`).join("") || `<tr><td colspan="9" class="hint">没有匹配的学生。</td></tr>`;
+}
+
+function sortGroupMembers(key) {
+  if (_groupMemberSort === key) _groupMemberDir = _groupMemberDir === "desc" ? "asc" : "desc";
+  else { _groupMemberSort = key; _groupMemberDir = "desc"; }
+  renderGroupMemberTable();
+}
+
 function renderGroupLearn(d) {
   if (!d) { $("#groupTabContent").innerHTML = `<div class="hint">加载中…</div>`; return; }
-  const g = d.group || {};
-  const solvedMax = Math.max(1, ...d.members.map(m => m.solved_count));
+  const members = d.members || [];
   const diff = d.difficulty || {};
   const diffMax = Math.max(1, ...Object.values(diff));
   const diffBars = Object.keys(diff).length
-    ? Object.entries(diff).sort((a,b)=>b[1]-a[1]).map(([k,v]) => `
+    ? Object.entries(diff).sort((a,b)=>b[1]-a[1]).slice(0, 10).map(([k,v]) => `
         <div class="bar-row"><span class="bar-label">${esc(k)}</span>
           <div class="bar-track"><div class="bar-fill" style="width:${v/diffMax*100}%"></div></div>
           <span class="bar-val">${v}</span></div>`).join("")
     : `<div class="hint">暂无难度数据</div>`;
-  const tags = Object.entries(d.tag_summary || {}).slice(0, 20).map(([k,v]) =>
+  const tags = Object.entries(d.tag_summary || {}).slice(0, 24).map(([k,v]) =>
     `<span class="tag algo">${esc(k)} ×${v}</span>`).join("") || `<div class="hint">暂无算法数据</div>`;
   const teamDist = (d.team_distribution || []).map(t =>
     `<span class="tag">${esc(t.team_name)}：${t.count} 人</span>`).join("");
-  const labelClass = { "积极": "ok", "待提升": "warning", "消极练习": "danger", "无自主练习": "grad" };
-  const statusRow = Object.entries(d.status_distribution || {})
-    .map(([k, v]) => `<span class="tag ${labelClass[k] || ""}">${esc(k)} ${v}人</span>`).join("");
+  const status = d.status_distribution || {};
+  const statusTotal = Math.max(1, Object.values(status).reduce((a,b)=>a+b,0));
+  const statusBar = Object.entries(status).map(([k,v]) => {
+    const cls = (GROUP_STATUS_CLASS[k] || "grad").replace("ok","ok").replace("warning","warning").replace("danger","danger");
+    return `<div class="status-seg ${cls}" style="width:${v/statusTotal*100}%" title="${esc(k)} ${v}人">${v || ""}</div>`;
+  }).join("");
+  const statusRow = Object.entries(status)
+    .map(([k, v]) => `<span class="tag ${GROUP_STATUS_CLASS[k] || ''}">${esc(k)} ${v}人</span>`).join("");
+
+  const topSolved = [...members].sort((a,b)=>b.solved_count-a.solved_count).slice(0,5);
+  const topMonth = [...members].sort((a,b)=>(b.month_solved_count||0)-(a.month_solved_count||0)).slice(0,5);
+  const leader = (list, field) => list.length
+    ? list.map((m,i) => `<div class="notice-item"><span class="rank-chip ${i===0?'top1':i===1?'top2':i===2?'top3':''}">${i+1}</span>
+        <a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a>
+        <span class="sub">${esc(m.class_name)}</span><span class="spacer"></span><b>${m[field]}</b></div>`).join("")
+    : `<div class="hint">暂无数据</div>`;
+
   const low = d.low_active || [];
   const reasonOrder = ["从未有题库提交", "题库31-60天未提交", "题库61-89天未提交",
     "题库90-180天未提交", "题库超过180天未提交"];
@@ -1081,41 +1152,49 @@ function renderGroupLearn(d) {
       </table></div>`
     : `<div class="hint">组内学生近期都在保持练习 ✔</div>`;
 
+  const monthSolved = members.reduce((s,m)=>s+(m.month_solved_count||0),0);
   $("#groupTabContent").innerHTML = `
     <div class="profile-summary">
       <div class="pstat"><div class="num">${d.member_count}</div><div class="lbl">组内学生</div></div>
       <div class="pstat"><div class="num">${d.team_count}</div><div class="lbl">覆盖团队</div></div>
       <div class="pstat"><div class="num">${d.total_solved}</div><div class="lbl">累计解题</div></div>
+      <div class="pstat"><div class="num" style="color:var(--brand)">${monthSolved}</div><div class="lbl">本月解题</div></div>
       <div class="pstat"><div class="num">${d.active_count}</div><div class="lbl">积极练习</div></div>
       <div class="pstat"><div class="num" style="color:var(--danger)">${d.idle_count}</div><div class="lbl">需关注</div></div>
     </div>
+    <div class="pbox" style="margin-top:12px"><h4>练习状态分布 <span class="hint-inline">${statusRow}</span></h4>
+      <div class="status-bar">${statusBar}</div>
+      <div class="hint">只看洛谷官方题库提交：≤14天积极、15-30天待提升、31-89天消极练习、≥90天或从未提交为无自主练习。</div>
+    </div>
     <div class="filter-row" style="margin-top:10px">${teamDist || '<span class="hint">尚无成员</span>'}
-      <span class="hint-inline" title="同一洛谷账号只算一个人；跨团队的学生会在其所属的每个团队中各计一次，因此各团队人数之和可能大于组内总人数">团队分布说明 ⓘ</span>
-      <span class="hint-inline" title="只看题库提交：≤14天积极；15-30天待提升；31-89天消极练习；≥90天或从未有题库提交为无自主练习">练习状态：</span>${statusRow}</div>
-    <div class="grid-2 profile-grid">
+      <span class="hint-inline" title="同一洛谷账号只算一个人；跨团队的学生会在所属每个团队各计一次，因此各团队人数之和可能大于组内总人数">团队分布说明 ⓘ</span></div>
+    <div class="grid-2 profile-grid" style="margin-top:12px">
+      <div class="pbox"><h4>🏅 累计解题 Top5</h4>${leader(topSolved, 'solved_count')}</div>
+      <div class="pbox"><h4>📈 本月解题 Top5</h4>${leader(topMonth, 'month_solved_count')}</div>
+    </div>
+    <div class="grid-2 profile-grid" style="margin-top:12px">
       <div class="pbox"><h4>难度分布</h4>${diffBars}</div>
       <div class="pbox"><h4>算法标签</h4><div class="tag-cloud">${tags}</div></div>
     </div>
     <div class="pbox" style="margin-top:14px"><h4>提交趋势（近90天）</h4>
       <div id="groupDailyChart" class="chart-box"></div></div>
-    <div class="pbox" style="margin-top:14px"><h4>组内学生明细</h4>
+    <div class="pbox" style="margin-top:14px"><h4>组内学生明细 <span class="hint-inline">点击表头可排序</span></h4>
+      <div class="filter-row"><input id="groupMemberSearch" class="mini-input" placeholder="搜索姓名 / 洛谷名 / 班级 / 团队" oninput="renderGroupMemberTable()" /></div>
       <div class="table-wrap"><table class="student-table">
-        <thead><tr><th>姓名</th><th>年级/班级</th><th>所属团队</th><th>已解题</th><th>本月已解题</th><th title="全部提交：含私有题库（U/T 开头）与比赛提交，取最近一次">最近提交 ⓘ</th><th title="仅洛谷官方题库：排除 U/T 私有题与比赛提交，练习状态按此列判定">题库最近提交 ⓘ</th><th>状态</th></tr></thead>
-        <tbody>${d.members.map(m => `<tr>
-          <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
-          <td>${esc(m.grade || "待确定")} · ${esc(m.class_name)}</td>
-          <td>${esc(m.team_name)}</td>
-          <td><b>${m.solved_count}</b></td>
-          <td><b>${m.month_solved_count ?? 0}</b></td>
-          <td class="sub">${m.last_submit_at ? fmtTime(m.last_submit_at) : '从未提交'}</td>
-          <td class="sub">${m.last_problem_submit_at ? fmtTime(m.last_problem_submit_at) : '从未提交'}</td>
-          <td><span class="tag ${labelClass[m.practice_status_label] || 'warning'}">${esc(m.practice_status_label || '待确定')}</span></td>
-        </tr>`).join("")}</tbody>
+        <thead><tr>
+          <th onclick="sortGroupMembers('name')">姓名</th><th>年级/班级</th><th>所属团队</th>
+          <th onclick="sortGroupMembers('solved_count')">已解题</th><th onclick="sortGroupMembers('month_solved_count')">本月已解题</th>
+          <th onclick="sortGroupMembers('content_score')">内容评分</th>
+          <th title="全部提交：含私有题库（U/T 开头）与比赛提交，取最近一次">最近提交 ⓘ</th>
+          <th title="仅洛谷官方题库：排除 U/T 私有题与比赛提交，练习状态按此列判定">题库最近提交 ⓘ</th><th>状态</th>
+        </tr></thead>
+        <tbody id="groupMemberBody"></tbody>
       </table></div>
     </div>
     <div class="panel" style="margin-top:14px;box-shadow:none;border:none;padding:0">
       <h4>需关注的学生 <span class="hint-inline">按关注理由分档（均按题库提交）</span></h4>${lowHtml}
     </div>`;
+  renderGroupMemberTable();
   drawTrend($("#groupDailyChart"), (d.daily || []).map(x => ({ date: x.date, count: x.count, ac: 0 })));
 }
 
@@ -1151,9 +1230,6 @@ function renderGroupContest(d) {
   const rankRows = ranking.length
     ? ranking.map(m => {
         const medal = m.position === 1 ? "🥇" : m.position === 2 ? "🥈" : m.position === 3 ? "🥉" : m.position;
-        const contestsHtml = (m.records || []).map(r =>
-          `<div class="sub">${esc(r.contest_name)} · 第 ${r.rank}/${r.participant_count} 名 · <b style="color:var(--warn)">+${r.points}</b> 分（得分 ${r.score}）</div>`
-        ).join("") || `<div class="sub">暂无参赛记录</div>`;
         return `<tr>
           <td class="name" style="font-size:16px">${medal}</td>
           <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
@@ -1166,7 +1242,22 @@ function renderGroupContest(d) {
       }).join("")
     : `<tr><td colspan="7" class="hint">组内暂无比赛数据，请先同步比赛，或把参赛学生加入兴趣组。</td></tr>`;
 
-  const details = ranking.filter(m => (m.records || []).length).map(m => `
+  // 学生 × 比赛 名次矩阵
+  const people = ranking.filter(m => (m.records || []).length);
+  const matrix = people.length && contests.length ? `
+    <div class="table-wrap matrix-wrap"><table class="student-table matrix-table">
+      <thead><tr><th>学生</th>${contests.slice(0, 12).map(c => `<th title="${esc(c.name)}">${esc(c.name.length > 12 ? c.name.slice(0,12)+'…' : c.name)}</th>`).join("")}</tr></thead>
+      <tbody>${people.map(m => {
+        const byCid = {};
+        (m.records || []).forEach(r => { byCid[r.contest_id] = r; });
+        return `<tr><td class="name">${esc(m.name)}</td>${contests.slice(0,12).map(c => {
+          const r = byCid[c.contest_id];
+          return `<td class="matrix-cell">${r ? `<span class="rank-pill" title="得分 ${r.score}">${r.rank}</span>` : '<span class="sub">—</span>'}</td>`;
+        }).join("")}</tr>`;
+      }).join("")}</tbody>
+    </table></div>` : `<div class="hint">暂无名次矩阵数据。</div>`;
+
+  const details = people.map(m => `
     <div class="pbox" style="margin-bottom:10px">
       <h4>${esc(m.name)} <span class="hint-inline">共 ${m.contest_count} 场 · ${m.total_points} 分</span></h4>
       ${m.records.map(r => `<div class="notice-item">
@@ -1189,10 +1280,126 @@ function renderGroupContest(d) {
         <tbody>${rankRows}</tbody>
       </table></div>
     </div>
+    <div class="pbox" style="margin-top:14px"><h4>📊 学生 × 比赛名次矩阵 <span class="hint-inline">单元格为名次，悬停看得分；只显示最近 12 场</span></h4>${matrix}</div>
     <div class="pbox" style="margin-top:14px"><h4>📋 参赛明细</h4>${details}</div>
     ${contests.length ? `<div class="pbox" style="margin-top:14px"><h4>🎯 比赛清单</h4>
       <div class="tag-cloud">${contests.map(c => `<span class="tag">${esc(c.name)} · ${c.participants} 人参赛</span>`).join("")}</div>
     </div>` : ""}`;
+}
+
+// ===== 兴趣组：洛谷官方比赛参与 =====
+async function syncGroupOfficialContests(scope) {
+  if (!_currentGroupId) { toast("请先打开兴趣组"); return; }
+  const label = { month: "本月", quarter: "三个月内", year: "本年度", "3years": "三年内" }[scope] || "全部";
+  if (!confirm(`同步该兴趣组学生的洛谷官方公开赛成绩（${label}）？将下载完整榜单并在后台执行。`)) return;
+  const data = await api(`/groups/${_currentGroupId}/luogu-contests/sync?scope=${encodeURIComponent(scope)}`, { method: "POST" });
+  toast(data.message || (data.ok ? "已启动后台同步" : "同步失败"));
+  if (data.ok) pollGroupOfficialSync();  // 后台完成后自动刷新表格
+}
+
+function renderGroupOfficial(d) {
+  if (!d) { $("#groupTabContent").innerHTML = `<div class="hint">加载中…</div>`; return; }
+  const s = d.summary || {};
+  const students = d.students || [];
+  const contests = d.contests || [];
+  const records = d.records || [];
+
+  const summary = `
+    <div class="profile-summary">
+      <div class="pstat"><div class="num">${s.participants || 0}</div><div class="lbl">组内学生</div></div>
+      <div class="pstat"><div class="num" style="color:var(--brand)">${s.student_count || 0}</div><div class="lbl">有官方赛记录</div></div>
+      <div class="pstat"><div class="num">${s.contest_count || 0}</div><div class="lbl">涉及比赛</div></div>
+      <div class="pstat"><div class="num">${s.record_count || 0}</div><div class="lbl">记录总数</div></div>
+      <div class="pstat"><div class="num" style="color:var(--warn)">${s.bronze_count || 0}</div><div class="lbl">铜牌记录</div></div>
+      <div class="pstat"><div class="num">${s.best_rank ? '第'+s.best_rank+'名' : '—'}</div><div class="lbl">最佳名次</div></div>
+    </div>`;
+
+  const studentRows = students.length ? students.map((m, i) => {
+    const medal = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1;
+    return `<tr>
+      <td class="name" style="font-size:16px">${medal}</td>
+      <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
+      <td>${esc(m.grade || "待确定")} · ${esc(m.class_name)}</td>
+      <td>${esc(m.team_name)}</td>
+      <td>${m.contest_count}</td>
+      <td>${m.best_rank ? '第'+m.best_rank+'名' : '—'}</td>
+      <td>${m.bronze_count}</td><td>${m.iron_count}</td>
+      <td><b style="color:var(--brand)">${m.total_points}</b></td>
+    </tr>`;
+  }).join("") : `<tr><td colspan="9" class="hint">暂无官方比赛记录。可先同步。</td></tr>`;
+
+  const recordRows = records.length ? records.map(r => {
+    const rankText = r.rank > 0 ? `第 ${r.rank} / ${r.participant_count || '?'} 名` : `未参赛/0分`;
+    return `<tr>
+      <td class="name">${esc(r.name)}</td>
+      <td>${esc(r.grade || '')} · ${esc(r.class_name)}</td>
+      <td>${esc(r.contest_name)}</td>
+      <td><span class="tag">Div.${r.division}</span></td>
+      <td>${esc(r.contest_date || '—')}</td>
+      <td>${esc(rankText)}</td>
+      <td>${r.score || 0}</td>
+      <td>${medalTag(r.level)}${r.stars ? ' ' + '★'.repeat(r.stars) : ''}</td>
+      <td><b>${r.points}</b></td>
+    </tr>`;
+  }).join("") : `<tr><td colspan="9" class="hint">暂无记录。</td></tr>`;
+
+  const contestCards = contests.length ? contests.map(c => `
+    <div class="pbox" style="margin-bottom:10px">
+      <h4>${esc(c.contest_name)} <span class="hint-inline">Div.${c.division} · ${esc(c.contest_date || '')} · 组内 ${c.group_count} 人参赛</span></h4>
+      <div class="table-wrap"><table class="student-table compact-table">
+        <thead><tr><th>姓名</th><th>名次</th><th>成绩</th><th>评级</th></tr></thead>
+        <tbody>${c.participants.map(p => `<tr>
+          <td>${esc(p.name)}</td><td>${p.rank > 0 ? '第'+p.rank+'名' : '未上榜'}</td>
+          <td>${p.score || 0}</td><td>${medalTag(p.level)}${p.stars ? ' ' + '★'.repeat(p.stars) : ''}</td>
+        </tr>`).join("")}</tbody>
+      </table></div>
+    </div>`).join("") : `<div class="hint">暂无比赛分组数据。</div>`;
+
+  $("#groupTabContent").innerHTML = `
+    ${summary}
+    <div class="filter-row" style="margin-top:10px">
+      <span class="hint-inline">仅统计洛谷官方 Rated Div.1~4 比赛，系统按完整榜单自动评级，无需审批。第 1~500 名铜级、501~1500 名铁级、其余非 0 分记活跃度。</span>
+      <button class="mini primary" onclick="syncGroupOfficialContests('month')">🔄 同步本月</button>
+      <button class="mini primary" onclick="syncGroupOfficialContests('quarter')">🔄 同步三月内</button>
+      <button class="mini primary" onclick="syncGroupOfficialContests('year')">🔄 同步本年度</button>
+      <button class="mini primary" onclick="syncGroupOfficialContests('3years')">🔄 同步三年内</button>
+      <button class="mini" onclick="pollGroupOfficialSync()">查看同步进度</button>
+      <span class="hint-inline" id="groupOfficialSyncHint"></span>
+    </div>
+    <div class="pbox" style="margin-top:10px"><h4>🥇 学生榜（按内容评分）</h4>
+      <div class="table-wrap"><table class="student-table">
+        <thead><tr><th>名次</th><th>姓名</th><th>年级/班级</th><th>团队</th><th>参赛场次</th><th>最佳名次</th><th>铜牌</th><th>铁牌</th><th>评分</th></tr></thead>
+        <tbody>${studentRows}</tbody>
+      </table></div>
+    </div>
+    <div class="pbox" style="margin-top:14px"><h4>📋 全部记录（姓名 / 排名 / 成绩）</h4>
+      <div class="table-wrap"><table class="student-table">
+        <thead><tr><th>姓名</th><th>年级/班级</th><th>比赛</th><th>级别</th><th>日期</th><th>排名</th><th>成绩</th><th>评级</th><th>评分</th></tr></thead>
+        <tbody>${recordRows}</tbody>
+      </table></div>
+    </div>
+    <div class="pbox" style="margin-top:14px"><h4>🎯 按比赛查看</h4>${contestCards}</div>`;
+}
+
+async function pollGroupOfficialSync() {
+  const box = $("#groupOfficialSyncHint");
+  if (!box) return;
+  for (let i = 0; i < 24; i++) {
+    const s = await api("/luogu-contests/sync/status");
+    box.textContent = s.running ? `同步中 ${s.done}/${s.total}` : (s.message || "");
+    if (!s.running) {
+      // 同步完成后重新拉取最新数据并刷新表格，否则页面仍显示旧结果。
+      if (_currentGroupId) {
+        try {
+          _groupOfficialData = await api(`/groups/${_currentGroupId}/luogu-contests`);
+          if (_groupTab === "official") renderGroupOfficial(_groupOfficialData);
+          loadDashboard(); loadNotices();
+        } catch (e) { /* 刷新失败不影响状态提示 */ }
+      }
+      break;
+    }
+    await new Promise(r => setTimeout(r, 5000));
+  }
 }
 
 // ================= 更新操作页 =================
@@ -1287,6 +1494,25 @@ function bindSync() {
     }
     else if (kind === "snapshots") data = await api("/sync/snapshots", { method: "POST" });
     else if (kind === "evaluate") data = await api("/monitor/evaluate", { method: "POST" });
+    else if (kind === "luogu-contests") {
+      const scope = btn.dataset.scope || "";
+      const months = Number(btn.dataset.months || 0);
+      data = await api(`/luogu-contests/sync?scope=${encodeURIComponent(scope)}&months=${months}`, { method: "POST" });
+      if (data.ok) {
+        toast("已启动后台同步");
+        $("#syncHint").textContent = "后台同步中…";
+        for (let i = 0; i < 24; i++) {
+          await new Promise(r => setTimeout(r, 5000));
+          const s = await api("/luogu-contests/sync/status");
+          $("#syncHint").textContent = s.running
+            ? `后台同步中：${s.done}/${s.total}，新增 ${s.created} 条、重扫 ${s.updated || 0} 条`
+            : (s.message || "同步完成");
+          if (!s.running) break;
+        }
+        btn.disabled = false;
+        return;
+      }
+    }
     btn.disabled = false;
     toast(data.message || (data.ok ? "完成" : "失败"));
     $("#syncHint").textContent = "";
@@ -1336,6 +1562,149 @@ function bindOps() {
   $("#refreshRules").addEventListener("click", loadRules);
 }
 
+// ================= 内容评分排名页 =================
+let _scoreRows = [];
+
+async function loadScoreboardPage() {
+  const data = await api("/content-scores/team");
+  _scoreRows = Array.isArray(data.rows) ? data.rows : [];
+  $("#scoreboardMeta").textContent = `${data.team || ""} · 共 ${_scoreRows.length} 人`;
+  renderScoreboard();
+}
+
+function renderScoreboard() {
+  const key = $("#scoreboardSort").value || "total";
+  const rows = [..._scoreRows].sort((a, b) => (b[key] || 0) - (a[key] || 0) || a.name.localeCompare(b.name));
+  const body = $("#scoreboardBody");
+  if (!rows.length) {
+    body.innerHTML = `<tr><td colspan="8" class="hint">暂无学生数据。</td></tr>`;
+    return;
+  }
+  body.innerHTML = rows.map((r, i) => {
+    const rankCls = i === 0 ? "top1" : i === 1 ? "top2" : i === 2 ? "top3" : "";
+    return `<tr>
+      <td><span class="rank-chip ${rankCls}">${i + 1}</span></td>
+      <td class="name"><a href="javascript:void(0)" onclick="openScoreProfile(${r.uid})">${esc(r.name)}</a><div class="sub">${esc(r.grade || "")} ${esc(r.class_name || "")} · ${esc(r.luogu_name || "")}</div></td>
+      <td><b>${r.total}</b></td>
+      <td class="sub">${r.certificates}</td>
+      <td class="sub">${r.group_contests}</td>
+      <td class="sub">${r.luogu_contests}</td>
+      <td class="sub">${r.award_count}/${r.group_count}/${r.luogu_count}</td>
+      <td><button class="mini" onclick="openScoreProfile(${r.uid})">查看</button></td>
+    </tr>`;
+  }).join("");
+}
+
+async function openScoreProfile(uid) {
+  showPage("profile");
+  await loadProfilePage();
+  const sel = $("#profileStudent");
+  if (sel && [...sel.options].some(o => o.value === String(uid))) {
+    sel.value = String(uid);
+    await loadOneProfile();
+  }
+}
+
+// ================= 奖项管理页 =================
+const MEDAL_LABEL = { diamond: "钻石", gold: "金牌", silver: "银牌", bronze: "铜牌", iron: "铁牌", active: "活跃" };
+const MEDAL_EMOJI = { diamond: "💎", gold: "🥇", silver: "🥈", bronze: "🥉", iron: "⚙️", active: "📈" };
+const AWARD_STATUS = { pending: "待审批", approved: "已通过", rejected: "已驳回" };
+let _awards = [];
+let _reviewAwardId = null;
+
+function medalTag(level, stars) {
+  const starText = stars ? " " + "★".repeat(Math.max(1, Math.min(3, Number(stars)))) : "";
+  return `<span class="medal-tag medal-${esc(level)}">${MEDAL_EMOJI[level] || "🏅"} ${esc(MEDAL_LABEL[level] || level || "待定级")}${starText}</span>`;
+}
+
+function awardActivity(a) {
+  return esc(a.activity_label || a.custom_name || a.title || "—");
+}
+
+function awardName(a) {
+  return esc(a.award_label || a.custom_award || "—");
+}
+
+async function loadAwardsPage() {
+  const status = $("#awardStatusFilter").value;
+  const list = await api(`/awards?status=${encodeURIComponent(status)}`);
+  _awards = Array.isArray(list) ? list : [];
+  const pending = await api("/awards?status=pending");
+  const approved = await api("/awards?status=approved");
+  $("#awardSummary").textContent = `待审批 ${Array.isArray(pending) ? pending.length : 0} · 已通过 ${Array.isArray(approved) ? approved.length : 0}`;
+  $("#awardCount").textContent = `共 ${_awards.length} 条`;
+  const body = $("#awardsBody");
+  if (!_awards.length) {
+    body.innerHTML = `<tr><td colspan="9" class="hint">没有符合条件的奖项。</td></tr>`;
+    return;
+  }
+  body.innerHTML = _awards.map(a => {
+    const stCls = a.status === "approved" ? "ok" : a.status === "rejected" ? "danger" : "warning";
+    const cert = a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看</a>` : "—";
+    const actions = `<button class="mini" onclick="deleteAwardAdmin(${a.id})">删除</button>`
+      + (a.status === "pending" ? `<button class="mini primary" onclick="openAwardReview(${a.id})">审批</button>` : "");
+    const finalRating = a.level
+      ? medalTag(a.level, a.stars)
+      : `<span class="tag warning">待管理员定级</span>`;
+    const claimed = a.claimed_level
+      ? `${esc(MEDAL_LABEL[a.claimed_level] || a.claimed_level)}<div class="sub">${a.activity === "other" ? "学生自报，待定级" : "系统自动评级"}</div>`
+      : "—";
+    return `<tr>
+      <td class="name">${esc(a.student_name || a.luogu_name || "—")}<div class="sub">${esc(a.student_grade || "")} ${esc(a.student_class || "")}</div></td>
+      <td>${awardActivity(a)}</td>
+      <td>${awardName(a)}</td>
+      <td>${finalRating}</td>
+      <td class="sub">${claimed}</td>
+      <td class="sub">${esc(a.award_date || "—")}</td>
+      <td>${cert}</td>
+      <td><span class="tag ${stCls}">${esc(AWARD_STATUS[a.status] || a.status)}</span>${a.review_note ? `<div class="sub">${esc(a.review_note)}</div>` : ""}</td>
+      <td>${actions}</td>
+    </tr>`;
+  }).join("");
+}
+
+function openAwardReview(id) {
+  const a = _awards.find(x => x.id === id);
+  if (!a) return;
+  _reviewAwardId = id;
+  const activity = a.activity_label || a.custom_name || a.title || "未填写竞赛";
+  const award = a.award_label || a.custom_award || "未填写奖项";
+  const auto = a.level ? `${MEDAL_LABEL[a.level] || a.level}${"★".repeat(Math.max(1, Math.min(3, Number(a.stars) || 1)))}` : "待管理员定级";
+  $("#awardModalInfo").textContent = `${a.student_name || a.luogu_name} · ${activity} · ${award} · 当前评级 ${auto}`;
+  $("#awardReviewLevel").value = a.level || a.claimed_level || "bronze";
+  $("#awardReviewStars").value = String(a.stars || 1);
+  $("#awardReviewNote").value = "";
+  $("#awardModal").classList.remove("hidden");
+}
+
+function closeAwardReview() {
+  _reviewAwardId = null;
+  $("#awardModal").classList.add("hidden");
+}
+
+async function submitAwardReview(action) {
+  if (!_reviewAwardId) return;
+  const payload = {
+    action,
+    level: $("#awardReviewLevel").value,
+    stars: Number($("#awardReviewStars").value) || 1,
+    review_note: $("#awardReviewNote").value,
+  };
+  const data = await api(`/awards/${_reviewAwardId}/review`, {
+    method: "POST", body: JSON.stringify(payload),
+  });
+  toast(data.message || "审批完成");
+  closeAwardReview();
+  loadAwardsPage();
+}
+
+async function deleteAwardAdmin(id) {
+  if (!confirm("确认删除这条奖项记录？证书图片也会被删除，且不可恢复。")) return;
+  const data = await api(`/awards/${id}`, { method: "DELETE" });
+  toast(data.message || "已删除");
+  loadAwardsPage();
+}
+
 // ================= 初始化 =================
 function bindCommon() {
   $("#studentScope").addEventListener("change", onStudentFilterChange);
@@ -1361,6 +1730,14 @@ function bindCommon() {
   $("#refreshStudents").addEventListener("click", () => { loadStudents(); loadNotices(); fillClassSelects(); });
   $("#syncRemarks").addEventListener("click", syncTeamRemarks);
   $("#refreshMembers").addEventListener("click", loadMembers);
+  $("#scoreboardSort").addEventListener("change", renderScoreboard);
+  $("#refreshScoreboard").addEventListener("click", loadScoreboardPage);
+  $("#awardStatusFilter").addEventListener("change", loadAwardsPage);
+  $("#refreshAwards").addEventListener("click", loadAwardsPage);
+  $("#cancelAwardReview").addEventListener("click", closeAwardReview);
+  $("#approveAward").addEventListener("click", () => submitAwardReview("approve"));
+  $("#rejectAward").addEventListener("click", () => submitAwardReview("reject"));
+  $("#awardModal").addEventListener("click", e => { if (e.target.id === "awardModal") closeAwardReview(); });
   $("#saveEdit").addEventListener("click", saveEdit);
   $("#cancelEdit").addEventListener("click", closeEdit);
   $("#editModal").addEventListener("click", e => { if (e.target.id === "editModal") closeEdit(); });

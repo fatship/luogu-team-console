@@ -170,6 +170,35 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     ),
     ("v0.4.1", _migrate_grade_class),
     ("v0.6.1", _migrate_submission_unique),
+    # v0.8.0：awards 表由 create_all 自动建立，这里仅登记版本，无需改旧表。
+    ("v0.8.0", lambda c: None),
+    # v0.9.0：奖项表新增竞赛活动/奖项 key、自定义名称、星级与展示名。
+    ("v0.9.1", lambda c: _ensure_column(
+        c, "awards", "activity",
+        "ALTER TABLE awards ADD COLUMN activity VARCHAR(50) NOT NULL DEFAULT ''",
+    )),
+    ("v0.9.2", lambda c: _ensure_column(
+        c, "awards", "award_key",
+        "ALTER TABLE awards ADD COLUMN award_key VARCHAR(50) NOT NULL DEFAULT ''",
+    )),
+    ("v0.9.3", lambda c: _ensure_column(
+        c, "awards", "custom_name",
+        "ALTER TABLE awards ADD COLUMN custom_name VARCHAR(200) NOT NULL DEFAULT ''",
+    )),
+    ("v0.9.4", lambda c: _ensure_column(
+        c, "awards", "custom_award",
+        "ALTER TABLE awards ADD COLUMN custom_award VARCHAR(100) NOT NULL DEFAULT ''",
+    )),
+    ("v0.9.5", lambda c: _ensure_column(
+        c, "awards", "award_label",
+        "ALTER TABLE awards ADD COLUMN award_label VARCHAR(200) NOT NULL DEFAULT ''",
+    )),
+    ("v0.9.6", lambda c: _ensure_column(
+        c, "awards", "stars",
+        "ALTER TABLE awards ADD COLUMN stars INTEGER NOT NULL DEFAULT 1",
+    )),
+    # v0.9.7：洛谷官方公开赛自动记录表（由 Base.metadata.create_all 建表）
+    ("v0.9.7", lambda c: None),
 ]
 
 

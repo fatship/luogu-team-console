@@ -4,11 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=18" />
+  <link rel="stylesheet" href="/assets/styles.css?v=29" />
 </head>
 <body class="student-body">
   <header class="topbar">
     <div class="brand">🎓 学生中心</div>
+    <button class="honor-corner hidden" id="honorCorner" type="button" title="查看我的荣誉墙" onclick="showTab('awards')">
+      <span class="honor-medal" id="honorMedal">🏅</span>
+      <span class="honor-text"><b id="honorCount">0</b> 枚奖牌</span>
+    </button>
     <div class="team" id="studentName">加载中…</div>
     <div class="status" id="studentMeta"></div>
     <div class="admin-area">
@@ -21,6 +25,8 @@
     <button class="nav-btn active" data-tab="info">👤 信息维护</button>
     <button class="nav-btn" data-tab="profile">🧠 学习画像</button>
     <button class="nav-btn" data-tab="completed">📅 完成题目</button>
+    <button class="nav-btn" data-tab="apply">📝 奖项申报</button>
+    <button class="nav-btn" data-tab="awards">🏅 成果呈现</button>
   </nav>
 
   <main class="container">
@@ -147,9 +153,84 @@
         <div class="hint">只统计洛谷题库提交（题号不以 U / T 开头且不属于比赛），AC 或满分按题目+日期去重。月历单元格背景色取当天完成题目中的最高难度颜色；每题后显示难度档位标签，本地缺失时会自动从洛谷补全，点「隐藏难度」可收起标签。</div>
       </section>
     </section>
+
+    <!-- 奖项申报 -->
+    <section class="page hidden" id="tab-apply">
+      <section class="panel">
+        <h2>竞赛奖项申报 <button class="mini" id="resetAwardForm">清空表单</button></h2>
+        <div class="hint">CCF 官方竞赛活动与奖项均为下拉选择，系统按官方标准自动赋予奖牌等级；只有「其他竞赛」需要填写竞赛名称和奖项名称，等级由管理员审批时确定。提交后进入待审批状态；驳回后可修改重新提交，已通过的奖项不可自行修改。</div>
+        <form id="awardForm" class="student-form">
+          <input type="hidden" id="awardId" />
+          <label>① 竞赛活动</label>
+          <select id="awardActivity"><option value="">加载中…</option></select>
+          <div class="hint" id="activityNote"></div>
+          <label>② 具体奖项</label>
+          <select id="awardKey"><option value="">请先选择竞赛活动</option></select>
+          <div id="otherFields" class="hidden">
+            <label>竞赛名称</label>
+            <input id="awardCustomName" placeholder="如：XX 市中小学生信息学竞赛" />
+            <label>奖项名称</label>
+            <select id="awardCustomAward"><option value="">请选择</option></select>
+          </div>
+          <div class="rating-preview" id="awardRatingPreview">选择活动与奖项后，系统自动显示评级</div>
+          <label>获奖日期</label>
+          <input id="awardDate" type="date" />
+          <label>证书图片（可选）</label>
+          <input id="awardCert" type="file" accept="image/jpeg,image/png,image/webp,image/gif" />
+          <label>说明（可选）</label>
+          <textarea id="awardNote" placeholder="如：指导教师、获奖名次、主办方等"></textarea>
+          <button type="submit" class="primary" id="awardSubmitBtn">提交审批</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>我的申报记录</h2>
+        <div id="awardList" class="award-list"></div>
+      </section>
+    </section>
+
+    <!-- 成果呈现 -->
+    <section class="page hidden" id="tab-awards">
+      <section class="panel content-score-panel">
+        <div class="content-score-head">
+          <div>
+            <h2>内容评分 <span class="hint-inline" id="contentScoreTotal">—</span></h2>
+            <div class="hint">证书、组内比赛名次、洛谷官方公开赛成绩统一折算</div>
+          </div>
+          <div class="sync-month-btns">
+            <button class="mini primary" id="syncLuoguMonth" type="button" data-scope="month">同步本月</button>
+            <button class="mini primary" id="syncLuogu3Months" type="button" data-scope="quarter">同步三月内</button>
+            <button class="mini primary" id="syncLuoguYear" type="button" data-scope="year">同步本年度</button>
+            <button class="mini primary" id="syncLuogu3Years" type="button" data-scope="3years">同步三年内</button>
+          </div>
+        </div>
+        <div class="score-breakdown" id="contentScoreBreakdown"></div>
+      </section>
+      <section class="award-show-layout">
+        <div class="award-wall-panel">
+          <section class="panel">
+            <h2>成果墙 <span class="hint-inline" id="awardWallSummary"></span></h2>
+            <div id="awardWall" class="award-timeline"></div>
+          </section>
+          <section class="panel">
+            <div class="content-score-head">
+              <h2>洛谷公开赛记录 <span class="hint-inline" id="luoguContestCount"></span></h2>
+            </div>
+            <div id="luoguContestList" class="luogu-contest-list"></div>
+            <div class="hint">仅记录官方 Rated 的 Div.1~4 比赛，系统按级别与名次自动评为铜牌或铁牌，无需审批。榜单最多查到前 1500 名，串行限速，同步可能较慢，请耐心等待。</div>
+          </section>
+        </div>
+        <div class="award-podium-panel">
+          <section class="panel">
+            <h2>最强三项</h2>
+            <div id="awardPodium" class="podium"></div>
+            <div class="hint">按奖牌等级与星级自动排序，仅统计已通过审批的奖项；不足三项时其余位置空置。</div>
+          </section>
+        </div>
+      </section>
+    </section>
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=18"></script>
+  <script src="/assets/student.js?v=29"></script>
 </body>
 </html>

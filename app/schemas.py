@@ -271,3 +271,63 @@ class UpgradeIn(BaseModel):
     student_ids: list[int] | None = None
     confirm: bool = False
     force: bool = False  # 同一升级季内重复执行时需显式开启（防止误点连升两级）
+
+
+# ===== 竞赛奖项 =====
+
+
+class AwardOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    student_id: int
+    title: str
+    activity: str = ""
+    award_key: str = ""
+    custom_name: str = ""
+    custom_award: str = ""
+    award_label: str = ""
+    activity_label: str = ""
+    rating_label: str = ""
+    level: str
+    stars: int = 1
+    claimed_level: str
+    award_date: str
+    certificate: str
+    note: str
+    status: str
+    review_note: str
+    reviewed_by: str
+    reviewed_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    # 管理端列表填充：学生姓名 / 年级班级 / 洛谷账号 / 所属团队洛谷 ID
+    student_name: str = ""
+    student_grade: str = ""
+    student_class: str = ""
+    luogu_name: str = ""
+    team_id: int = 0
+
+
+class AwardReviewIn(BaseModel):
+    """管理员审批奖项：approve 时可改 level / stars，reject 时填写 review_note。"""
+
+    action: str  # approve / reject
+    level: Optional[str] = None
+    stars: Optional[int] = None
+    review_note: Optional[str] = None
+
+
+class LuoguContestAwardOut(BaseModel):
+    """洛谷官方公开赛自动记录（无需审批）。"""
+
+    id: int
+    contest_id: int
+    contest_name: str
+    division: int
+    rank: int
+    participant_count: int
+    score: int
+    contest_date: str
+    level: str
+    stars: int
+    content_score: int
