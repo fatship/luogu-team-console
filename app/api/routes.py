@@ -359,6 +359,19 @@ async def list_students(session: AsyncSession = Depends(get_session)) -> list:
         )
         solved = {r[0]: r[1] for r in sc.all()}
 
+        # 洛谷官方累计通过题数（用户主页 passedProblemCount），优先于本地提交去重
+        passed = {
+            r[0]: r[1]
+            for r in (
+                await session.execute(
+                    select(Member.id, Member.passed_problem_count).where(
+                        Member.id.in_(member_ids),
+                        Member.passed_problem_count > 0,
+                    )
+                )
+            ).all()
+        }
+
         # 本月（北京时间自然月）完成题目数，口径与兴趣组学习概览一致
         month_start = china_month_start_utc()
         ms = await session.execute(
@@ -411,7 +424,7 @@ async def list_students(session: AsyncSession = Depends(get_session)) -> list:
         ps = evaluate_practice_status(active, now)
         out.practice_status = ps["status"]
         out.practice_label = ps["label"]
-        out.solved_count = solved.get(s.member_id, 0)
+        out.solved_count = passed.get(s.member_id) or solved.get(s.member_id, 0)
         out.solved_30d = solved_windows[30].get(s.member_id, 0)
         out.solved_180d = solved_windows[180].get(s.member_id, 0)
         out.solved_month = month_solved.get(s.member_id, 0)
@@ -1543,6 +1556,11 @@ async def list_all_students(session: AsyncSession = Depends(get_session)) -> lis
         by_uid[stu.luogu_uid].append((stu, mem, team))
 
     member_ids = [mem.id for _, mem, _ in all_rows]
+    # uid -> 官方累计通过题数（同一 uid 取各团队 member 行中的最大值）
+    official_by_uid: dict[int, int] = {}
+    for uid, items in by_uid.items():
+        vals = [int(m.passed_problem_count or 0) for _, m, _ in items]
+        official_by_uid[uid] = max(vals) if vals else 0
     # uid -> 全部提交过的题目（pid 去重）；同一账号跨团队只算一次
     solved_by_uid: dict[int, set] = defaultdict(set)
     last_by_uid: dict[int, datetime] = {}
@@ -1599,7 +1617,7 @@ async def list_all_students(session: AsyncSession = Depends(get_session)) -> lis
             "team_name": "、".join(dict.fromkeys(t.name for _, _, t in items)),
             "team_ids": [t.id for _, _, t in items],
             "team_names": list(dict.fromkeys(t.name for _, _, t in items)),
-            "solved_count": len(solved_by_uid.get(uid, ())),
+            "solved_count": official_by_uid.get(uid, 0) or len(solved_by_uid.get(uid, ())),
             "last_submit_at": last.isoformat() if last else None,
             "idle_days": idle,
             "active": idle is not None and idle <= 14,

@@ -1213,6 +1213,14 @@ async function syncGroupContests() {
   }
 }
 
+let _groupContestSub = "ranking";  // ranking | list | details | matrix
+let _groupContestFlat = [];
+
+function switchGroupContestSub(sub) {
+  _groupContestSub = sub;
+  if (_groupContestData) renderGroupContest(_groupContestData);
+}
+
 function renderGroupContest(d) {
   if (!d || !d.group) { $("#groupTabContent").innerHTML = `<div class="hint">加载中…</div>`; return; }
   const ranking = d.ranking || [];
@@ -1227,46 +1235,89 @@ function renderGroupContest(d) {
       <div class="pstat"><div class="num" style="color:var(--warn)">${ranking[0]?.total_points ?? 0}</div><div class="lbl">最高积分</div></div>
     </div>`;
 
-  const rankRows = ranking.length
-    ? ranking.map(m => {
-        const medal = m.position === 1 ? "🥇" : m.position === 2 ? "🥈" : m.position === 3 ? "🥉" : m.position;
-        return `<tr>
-          <td class="name" style="font-size:16px">${medal}</td>
-          <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
-          <td>${esc(m.grade || "待确定")} · ${esc(m.class_name)}</td>
-          <td>${esc(m.team_name)}</td>
-          <td>${m.contest_count}</td>
-          <td>${m.best_rank ? '第'+m.best_rank+'名' : '—'}</td>
-          <td><b style="color:var(--brand);font-size:15px">${m.total_points}</b></td>
-        </tr>`;
-      }).join("")
-    : `<tr><td colspan="7" class="hint">组内暂无比赛数据，请先同步比赛，或把参赛学生加入兴趣组。</td></tr>`;
+  const subTabs = `
+    <div class="tabs group-tabs contest-subtabs">
+      <button class="tab ${_groupContestSub === 'ranking' ? 'active' : ''}" onclick="switchGroupContestSub('ranking')">🏆 积分总榜</button>
+      <button class="tab ${_groupContestSub === 'list' ? 'active' : ''}" onclick="switchGroupContestSub('list')">📅 比赛清单</button>
+      <button class="tab ${_groupContestSub === 'details' ? 'active' : ''}" onclick="switchGroupContestSub('details')">📋 参赛明细</button>
+      <button class="tab ${_groupContestSub === 'matrix' ? 'active' : ''}" onclick="switchGroupContestSub('matrix')">📊 名次矩阵</button>
+    </div>`;
 
-  // 学生 × 比赛 名次矩阵
-  const people = ranking.filter(m => (m.records || []).length);
-  const matrix = people.length && contests.length ? `
-    <div class="table-wrap matrix-wrap"><table class="student-table matrix-table">
-      <thead><tr><th>学生</th>${contests.slice(0, 12).map(c => `<th title="${esc(c.name)}">${esc(c.name.length > 12 ? c.name.slice(0,12)+'…' : c.name)}</th>`).join("")}</tr></thead>
-      <tbody>${people.map(m => {
-        const byCid = {};
-        (m.records || []).forEach(r => { byCid[r.contest_id] = r; });
-        return `<tr><td class="name">${esc(m.name)}</td>${contests.slice(0,12).map(c => {
-          const r = byCid[c.contest_id];
-          return `<td class="matrix-cell">${r ? `<span class="rank-pill" title="得分 ${r.score}">${r.rank}</span>` : '<span class="sub">—</span>'}</td>`;
-        }).join("")}</tr>`;
-      }).join("")}</tbody>
-    </table></div>` : `<div class="hint">暂无名次矩阵数据。</div>`;
-
-  const details = people.map(m => `
-    <div class="pbox" style="margin-bottom:10px">
-      <h4>${esc(m.name)} <span class="hint-inline">共 ${m.contest_count} 场 · ${m.total_points} 分</span></h4>
-      ${m.records.map(r => `<div class="notice-item">
-        <span class="tag">${esc(r.contest_name)}</span>
-        <span>第 ${r.rank} / ${r.participant_count} 名</span>
-        <span class="sub">得分 ${r.score}</span>
-        <span class="tag warning">+${r.points} 分</span>
-      </div>`).join("")}
-    </div>`).join("") || `<div class="hint">暂无参赛明细。</div>`;
+  let body = "";
+  if (_groupContestSub === "ranking") {
+    const rankRows = ranking.length
+      ? ranking.map(m => {
+          const medal = m.position === 1 ? "🥇" : m.position === 2 ? "🥈" : m.position === 3 ? "🥉" : m.position;
+          return `<tr>
+            <td class="name" style="font-size:16px">${medal}</td>
+            <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
+            <td>${esc(m.grade || "待确定")} · ${esc(m.class_name)}</td>
+            <td>${esc(m.team_name)}</td>
+            <td>${m.contest_count}</td>
+            <td>${m.best_rank ? '第'+m.best_rank+'名' : '—'}</td>
+            <td><b style="color:var(--brand);font-size:15px">${m.total_points}</b></td>
+          </tr>`;
+        }).join("")
+      : `<tr><td colspan="7" class="hint">组内暂无比赛数据，请先同步比赛，或把参赛学生加入兴趣组。</td></tr>`;
+    body = `<div class="pbox"><h4>🏆 积分总榜 <span class="hint-inline">按名次阶梯积分，点击查看其他视角</span></h4>
+      <div class="table-wrap"><table class="student-table">
+        <thead><tr><th>名次</th><th>姓名</th><th>年级/班级</th><th>团队</th><th>参赛场数</th><th>最佳名次</th><th>总积分</th></tr></thead>
+        <tbody>${rankRows}</tbody>
+      </table></div></div>`;
+  } else if (_groupContestSub === "list") {
+    const listRows = contests.map(c => `
+      <tr class="contest-list-row" onclick="openContestDetail(${c.contest_id})">
+        <td class="sub">${esc(c.date || "—")}</td>
+        <td class="name">${esc(c.name)}</td>
+        <td>${c.participants}</td>
+        <td>${c.total_participants || "—"}</td>
+        <td>${c.best_rank ? '第'+c.best_rank+'名' : '—'}</td>
+        <td>${c.avg_rank ?? "—"}</td>
+        <td>${c.avg_score ?? "—"}</td>
+        <td><b style="color:var(--brand)">${c.total_points}</b></td>
+        <td><button class="mini" onclick="event.stopPropagation();openContestDetail(${c.contest_id})">详情</button></td>
+      </tr>`).join("") || `<tr><td colspan="9" class="hint">暂无比赛，请先同步比赛数据。</td></tr>`;
+    body = `<div class="pbox"><h4>📅 比赛清单 <span class="hint-inline">按开赛时间倒序，点击任意一行查看该场比赛详情</span></h4>
+      <div class="table-wrap contest-list-wrap"><table class="student-table compact-table">
+        <thead><tr><th>日期</th><th>比赛名称</th><th>组内参赛</th><th>全场人数</th><th>最佳名次</th><th>平均名次</th><th>平均成绩</th><th>组内积分</th><th>操作</th></tr></thead>
+        <tbody>${listRows}</tbody>
+      </table></div></div>`;
+  } else if (_groupContestSub === "details") {
+    _groupContestFlat = [];
+    ranking.forEach(m => (m.records || []).forEach(r => {
+      _groupContestFlat.push({ ...r, name: m.name, luogu_uid: m.luogu_uid, grade: m.grade, class_name: m.class_name, team_name: m.team_name });
+    }));
+    _groupContestFlat.sort((a, b) =>
+      (b.contest_date || "").localeCompare(a.contest_date || "") || b.contest_id - a.contest_id || a.rank - b.rank);
+    body = `<div class="pbox"><h4>📋 参赛明细 <span class="hint-inline">按比赛日期倒序，可按姓名 / 比赛 / 班级筛选</span></h4>
+      <div class="filter-row">
+        <input id="contestDetailSearch" class="mini-input" placeholder="搜索姓名 / 比赛 / 班级 / 团队" oninput="onContestDetailSearch()" />
+        <select id="contestDetailPageSize" class="mini-input" onchange="onContestDetailSearch()">
+          <option value="20">每页 20 条</option><option value="50">每页 50 条</option><option value="100">每页 100 条</option>
+        </select>
+      </div>
+      <div class="table-wrap"><table class="student-table compact-table">
+        <thead><tr><th>姓名</th><th>年级/班级</th><th>比赛名称</th><th>日期</th><th>名次</th><th>成绩</th><th>积分</th></tr></thead>
+        <tbody id="contestDetailRows"></tbody>
+      </table></div>
+      <div id="contestDetailPager" class="pager"></div></div>`;
+  } else {
+    const people = ranking.filter(m => (m.records || []).length);
+    const shown = contests.slice(0, 12);
+    const matrix = people.length && shown.length ? `
+      <div class="table-wrap matrix-wrap"><table class="student-table matrix-table">
+        <thead><tr><th>学生</th>${shown.map(c => `<th title="${esc(c.name)}"><div class="matrix-head">${esc(c.date || "—")}</div><div class="matrix-sub">${esc(c.name.length > 10 ? c.name.slice(0, 10) + '…' : c.name)}</div></th>`).join("")}</tr></thead>
+        <tbody>${people.map(m => {
+          const byCid = {};
+          (m.records || []).forEach(r => { byCid[r.contest_id] = r; });
+          return `<tr><td class="name">${esc(m.name)}</td>${shown.map(c => {
+            const r = byCid[c.contest_id];
+            return `<td class="matrix-cell">${r ? `<span class="rank-pill ${r.rank <= 3 ? 'top' + r.rank : ''}" title="${esc(c.name)} · 得分 ${r.score}">${r.rank}</span>` : '<span class="sub">—</span>'}</td>`;
+          }).join("")}</tr>`;
+        }).join("")}</tbody>
+      </table></div>` : `<div class="hint">暂无名次矩阵数据。</div>`;
+    body = `<div class="pbox"><h4>📊 学生 × 比赛名次矩阵 <span class="hint-inline">最新 12 场（按开赛时间倒序）；单元格为名次，悬停看得分</span></h4>${matrix}</div>`;
+  }
 
   $("#groupTabContent").innerHTML = `
     ${summary}
@@ -1274,17 +1325,92 @@ function renderGroupContest(d) {
       <span class="hint-inline">${esc(rule)}</span>
       <button class="mini" onclick="syncGroupContests()">🔄 同步比赛数据</button>
     </div>
-    <div class="pbox" style="margin-top:10px"><h4>🏆 积分总榜</h4>
-      <div class="table-wrap"><table class="student-table">
-        <thead><tr><th>名次</th><th>姓名</th><th>年级/班级</th><th>团队</th><th>参赛场数</th><th>最佳名次</th><th>总积分</th></tr></thead>
-        <tbody>${rankRows}</tbody>
-      </table></div>
-    </div>
-    <div class="pbox" style="margin-top:14px"><h4>📊 学生 × 比赛名次矩阵 <span class="hint-inline">单元格为名次，悬停看得分；只显示最近 12 场</span></h4>${matrix}</div>
-    <div class="pbox" style="margin-top:14px"><h4>📋 参赛明细</h4>${details}</div>
-    ${contests.length ? `<div class="pbox" style="margin-top:14px"><h4>🎯 比赛清单</h4>
-      <div class="tag-cloud">${contests.map(c => `<span class="tag">${esc(c.name)} · ${c.participants} 人参赛</span>`).join("")}</div>
-    </div>` : ""}`;
+    ${subTabs}
+    ${body}`;
+  if (_groupContestSub === "details") renderContestDetailsTable();
+}
+
+// 通用分页条：与「学生档案」分页风格一致
+function buildTablePager(total, page, totalPages, pageSize, goFn) {
+  if (!total) return `共 0 条`;
+  if (totalPages <= 1) return `共 ${total} 条 · 每页 ${pageSize} 条`;
+  return `共 ${total} 条 · 每页 ${pageSize} 条 · 第 ${page}/${totalPages} 页
+    <button class="mini" type="button" onclick="${goFn}(1)" ${page === 1 ? "disabled" : ""}>首页</button>
+    <button class="mini" type="button" onclick="${goFn}(${page - 1})" ${page === 1 ? "disabled" : ""}>上一页</button>
+    <button class="mini" type="button" onclick="${goFn}(${page + 1})" ${page === totalPages ? "disabled" : ""}>下一页</button>
+    <button class="mini" type="button" onclick="${goFn}(${totalPages})" ${page === totalPages ? "disabled" : ""}>末页</button>`;
+}
+
+let _groupContestDetailPage = 1;
+
+function onContestDetailSearch() {
+  _groupContestDetailPage = 1;
+  renderContestDetailsTable();
+}
+
+function goContestDetailPage(n) {
+  _groupContestDetailPage = Math.max(1, Number(n) || 1);
+  renderContestDetailsTable();
+}
+
+function renderContestDetailsTable() {
+  const box = $("#contestDetailRows");
+  if (!box) return;
+  const q = ($("#contestDetailSearch")?.value || "").trim().toLowerCase();
+  const filtered = (_groupContestFlat || []).filter(r =>
+    !q || [r.name, r.contest_name, r.class_name, r.team_name].some(x => (x || "").toLowerCase().includes(q)));
+  const pageSize = Number($("#contestDetailPageSize")?.value) || 20;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  if (_groupContestDetailPage > totalPages) _groupContestDetailPage = totalPages;
+  const pageRows = filtered.slice((_groupContestDetailPage - 1) * pageSize, _groupContestDetailPage * pageSize);
+  box.innerHTML = pageRows.map(r => `<tr>
+    <td class="name"><a href="https://www.luogu.com.cn/user/${r.luogu_uid}" target="_blank" rel="noopener">${esc(r.name)}</a></td>
+    <td>${esc(r.grade || '')} · ${esc(r.class_name || '')}</td>
+    <td>${esc(r.contest_name)}</td>
+    <td class="sub">${esc(r.contest_date || '—')}</td>
+    <td>${r.rank ? `<span class="rank-pill ${r.rank <= 3 ? 'top' + r.rank : ''}">${r.rank}</span>` : '—'}</td>
+    <td>${r.score || 0}</td>
+    <td><b>${r.points}</b></td>
+  </tr>`).join("") || `<tr><td colspan="7" class="hint">没有匹配的参赛记录。</td></tr>`;
+  const pager = $("#contestDetailPager");
+  if (pager) pager.innerHTML = buildTablePager(filtered.length, _groupContestDetailPage, totalPages, pageSize, "goContestDetailPage");
+}
+
+function openContestDetail(cid) {
+  const d = _groupContestData;
+  if (!d) return;
+  const c = (d.contests || []).find(x => x.contest_id === cid);
+  if (!c) return;
+  $("#contestDetailTitle").textContent = c.name;
+  $("#contestDetailInfo").textContent = `${c.date || "日期未知"} · 组内 ${c.participants} 人参赛 · 全场 ${c.total_participants || "?"} 人`;
+  $("#contestDetailStats").innerHTML = [
+    ["组内参赛", c.participants],
+    ["全场人数", c.total_participants || "—"],
+    ["最佳名次", c.best_rank ? "第" + c.best_rank + "名" : "—"],
+    ["平均名次", c.avg_rank ?? "—"],
+    ["平均成绩", c.avg_score ?? "—"],
+    ["组内积分", c.total_points],
+  ].map(([k, v]) => `<div class="pstat"><div class="num">${v}</div><div class="lbl">${k}</div></div>`).join("");
+  const rows = [];
+  (d.ranking || []).forEach(m => {
+    const r = (m.records || []).find(x => x.contest_id === cid);
+    if (r) rows.push({ ...r, name: m.name, luogu_uid: m.luogu_uid, class_name: m.class_name });
+  });
+  rows.sort((a, b) => (a.rank || 99999) - (b.rank || 99999));
+  $("#contestDetailBody").innerHTML = `<table class="student-table compact-table">
+    <thead><tr><th>姓名</th><th>名次</th><th>成绩</th><th>积分</th></tr></thead>
+    <tbody>${rows.map(r => `<tr>
+      <td class="name"><a href="https://www.luogu.com.cn/user/${r.luogu_uid}" target="_blank" rel="noopener">${esc(r.name)}</a><span class="sub"> ${esc(r.class_name || '')}</span></td>
+      <td>${r.rank ? '第' + r.rank + '名' : '—'}</td>
+      <td>${r.score || 0}</td>
+      <td><b>${r.points}</b></td>
+    </tr>`).join("") || `<tr><td colspan="4" class="hint">暂无组内参赛记录。</td></tr>`}</tbody>
+  </table>`;
+  $("#contestDetailModal").classList.remove("hidden");
+}
+
+function closeContestDetail() {
+  $("#contestDetailModal").classList.add("hidden");
 }
 
 // ===== 兴趣组：洛谷官方比赛参与 =====
@@ -1297,12 +1423,18 @@ async function syncGroupOfficialContests(scope) {
   if (data.ok) pollGroupOfficialSync();  // 后台完成后自动刷新表格
 }
 
+let _groupOfficialSub = "students";  // students | records | matrix
+
+function switchGroupOfficialSub(sub) {
+  _groupOfficialSub = sub;
+  if (_groupOfficialData) renderGroupOfficial(_groupOfficialData);
+}
+
 function renderGroupOfficial(d) {
   if (!d) { $("#groupTabContent").innerHTML = `<div class="hint">加载中…</div>`; return; }
   const s = d.summary || {};
   const students = d.students || [];
   const contests = d.contests || [];
-  const records = d.records || [];
 
   const summary = `
     <div class="profile-summary">
@@ -1314,21 +1446,111 @@ function renderGroupOfficial(d) {
       <div class="pstat"><div class="num">${s.best_rank ? '第'+s.best_rank+'名' : '—'}</div><div class="lbl">最佳名次</div></div>
     </div>`;
 
-  const studentRows = students.length ? students.map((m, i) => {
-    const medal = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1;
-    return `<tr>
-      <td class="name" style="font-size:16px">${medal}</td>
-      <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
-      <td>${esc(m.grade || "待确定")} · ${esc(m.class_name)}</td>
-      <td>${esc(m.team_name)}</td>
-      <td>${m.contest_count}</td>
-      <td>${m.best_rank ? '第'+m.best_rank+'名' : '—'}</td>
-      <td>${m.bronze_count}</td><td>${m.iron_count}</td>
-      <td><b style="color:var(--brand)">${m.total_points}</b></td>
-    </tr>`;
-  }).join("") : `<tr><td colspan="9" class="hint">暂无官方比赛记录。可先同步。</td></tr>`;
+  const subTabs = `
+    <div class="tabs group-tabs contest-subtabs">
+      <button class="tab ${_groupOfficialSub === 'students' ? 'active' : ''}" onclick="switchGroupOfficialSub('students')">🥇 学生榜</button>
+      <button class="tab ${_groupOfficialSub === 'records' ? 'active' : ''}" onclick="switchGroupOfficialSub('records')">📋 全部记录</button>
+      <button class="tab ${_groupOfficialSub === 'matrix' ? 'active' : ''}" onclick="switchGroupOfficialSub('matrix')">📊 名次矩阵</button>
+    </div>`;
 
-  const recordRows = records.length ? records.map(r => {
+  let body = "";
+  if (_groupOfficialSub === "students") {
+    const studentRows = students.length ? students.map((m, i) => {
+      const medal = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1;
+      return `<tr>
+        <td class="name" style="font-size:16px">${medal}</td>
+        <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
+        <td>${esc(m.grade || "待确定")} · ${esc(m.class_name)}</td>
+        <td>${esc(m.team_name)}</td>
+        <td>${m.contest_count}</td>
+        <td>${m.best_rank ? '第'+m.best_rank+'名' : '—'}</td>
+        <td>${m.bronze_count}</td><td>${m.iron_count}</td>
+        <td><b style="color:var(--brand)">${m.total_points}</b></td>
+      </tr>`;
+    }).join("") : `<tr><td colspan="9" class="hint">暂无官方比赛记录。可先同步。</td></tr>`;
+    body = `<div class="pbox"><h4>🥇 学生榜（按内容评分）</h4>
+      <div class="table-wrap"><table class="student-table">
+        <thead><tr><th>名次</th><th>姓名</th><th>年级/班级</th><th>团队</th><th>参赛场次</th><th>最佳名次</th><th>铜牌</th><th>铁牌</th><th>评分</th></tr></thead>
+        <tbody>${studentRows}</tbody>
+      </table></div></div>`;
+  } else if (_groupOfficialSub === "records") {
+    body = `<div class="pbox"><h4>📋 全部记录（姓名 / 排名 / 成绩）</h4>
+      <div class="filter-row">
+        <select id="officialRecordDivision" class="mini-input" onchange="onOfficialRecordFilter()">
+          <option value="">全部分区</option>
+          <option value="1">Div.1</option><option value="2">Div.2</option>
+          <option value="3">Div.3</option><option value="4">Div.4</option>
+        </select>
+        <select id="officialRecordPageSize" class="mini-input" onchange="onOfficialRecordFilter()">
+          <option value="20">每页 20 条</option><option value="50">每页 50 条</option><option value="100">每页 100 条</option>
+        </select>
+      </div>
+      <div class="table-wrap"><table class="student-table">
+        <thead><tr><th>姓名</th><th>年级/班级</th><th>比赛</th><th>级别</th><th>日期</th><th>排名</th><th>成绩</th><th>评级</th><th>评分</th></tr></thead>
+        <tbody id="officialRecordRows"></tbody>
+      </table></div>
+      <div id="officialRecordPager" class="pager"></div></div>`;
+  } else {
+    // 名次矩阵：行=学生，列=最新 12 场比赛，单元格=名次（按奖牌配色）
+    const shown = contests.slice(0, 12);
+    const byUid = {};
+    (d.records || []).forEach(r => {
+      const key = r.luogu_uid + ":" + r.contest_id;
+      if (!byUid[key] || r.rank < byUid[key].rank) byUid[key] = r;
+    });
+    const matrix = students.length && shown.length ? `
+      <div class="table-wrap matrix-wrap"><table class="student-table matrix-table">
+        <thead><tr><th>学生</th>${shown.map(c => `<th title="${esc(c.contest_name)}">
+          <div class="matrix-head">Div.${c.division} · ${esc(c.contest_date || '')}</div>
+          <div class="matrix-sub">${esc(c.contest_name.length > 14 ? c.contest_name.slice(0, 14) + '…' : c.contest_name)}</div>
+        </th>`).join("")}</tr></thead>
+        <tbody>${students.map(m => `<tr>
+          <td class="name"><a href="https://www.luogu.com.cn/user/${m.luogu_uid}" target="_blank" rel="noopener">${esc(m.name)}</a></td>
+          ${shown.map(c => {
+            const r = byUid[m.luogu_uid + ":" + c.contest_id];
+            return `<td class="matrix-cell">${r ? `<span class="rank-pill medal-${esc(r.level)}" title="${esc(c.contest_name)} · 第 ${r.rank} 名 · ${r.score} 分 · ${esc(MEDAL_LABEL[r.level] || '')}${'★'.repeat(r.stars || 0)}">${r.rank}</span>` : '<span class="sub">—</span>'}</td>`;
+          }).join("")}
+        </tr>`).join("")}</tbody>
+      </table></div>` : `<div class="hint">暂无名次矩阵数据。</div>`;
+    body = `<div class="pbox"><h4>📊 学生 × 比赛名次矩阵 <span class="hint-inline">最新 12 场官方赛；单元格为名次，悬停看比赛/分数/评级</span></h4>${matrix}</div>`;
+  }
+
+  $("#groupTabContent").innerHTML = `
+    ${summary}
+    <div class="filter-row" style="margin-top:10px">
+      <span class="hint-inline">仅统计洛谷官方 Rated Div.1~4 比赛，系统按完整榜单自动评级，无需审批。第 1~500 名铜级、501~1500 名铁级、其余非 0 分记活跃度。</span>
+      <button class="mini primary" onclick="syncGroupOfficialContests('month')">🔄 同步本月</button>
+      <button class="mini primary" onclick="syncGroupOfficialContests('quarter')">🔄 同步三月内</button>
+      <button class="mini" onclick="pollGroupOfficialSync()">查看同步进度</button>
+      <span class="hint-inline" id="groupOfficialSyncHint"></span>
+    </div>
+    ${subTabs}
+    ${body}`;
+  if (_groupOfficialSub === "records") renderOfficialRecordTable();
+}
+
+let _officialRecordPage = 1;
+
+function onOfficialRecordFilter() {
+  _officialRecordPage = 1;
+  renderOfficialRecordTable();
+}
+
+function goOfficialRecordPage(n) {
+  _officialRecordPage = Math.max(1, Number(n) || 1);
+  renderOfficialRecordTable();
+}
+
+function renderOfficialRecordTable() {
+  const box = $("#officialRecordRows");
+  if (!box) return;
+  const div = $("#officialRecordDivision")?.value || "";
+  const all = (_groupOfficialData?.records || []).filter(r => !div || String(r.division || "") === div);
+  const pageSize = Number($("#officialRecordPageSize")?.value) || 20;
+  const totalPages = Math.max(1, Math.ceil(all.length / pageSize));
+  if (_officialRecordPage > totalPages) _officialRecordPage = totalPages;
+  const rows = all.slice((_officialRecordPage - 1) * pageSize, _officialRecordPage * pageSize);
+  box.innerHTML = rows.length ? rows.map(r => {
     const rankText = r.rank > 0 ? `第 ${r.rank} / ${r.participant_count || '?'} 名` : `未参赛/0分`;
     return `<tr>
       <td class="name">${esc(r.name)}</td>
@@ -1342,41 +1564,8 @@ function renderGroupOfficial(d) {
       <td><b>${r.points}</b></td>
     </tr>`;
   }).join("") : `<tr><td colspan="9" class="hint">暂无记录。</td></tr>`;
-
-  const contestCards = contests.length ? contests.map(c => `
-    <div class="pbox" style="margin-bottom:10px">
-      <h4>${esc(c.contest_name)} <span class="hint-inline">Div.${c.division} · ${esc(c.contest_date || '')} · 组内 ${c.group_count} 人参赛</span></h4>
-      <div class="table-wrap"><table class="student-table compact-table">
-        <thead><tr><th>姓名</th><th>名次</th><th>成绩</th><th>评级</th></tr></thead>
-        <tbody>${c.participants.map(p => `<tr>
-          <td>${esc(p.name)}</td><td>${p.rank > 0 ? '第'+p.rank+'名' : '未上榜'}</td>
-          <td>${p.score || 0}</td><td>${medalTag(p.level)}${p.stars ? ' ' + '★'.repeat(p.stars) : ''}</td>
-        </tr>`).join("")}</tbody>
-      </table></div>
-    </div>`).join("") : `<div class="hint">暂无比赛分组数据。</div>`;
-
-  $("#groupTabContent").innerHTML = `
-    ${summary}
-    <div class="filter-row" style="margin-top:10px">
-      <span class="hint-inline">仅统计洛谷官方 Rated Div.1~4 比赛，系统按完整榜单自动评级，无需审批。第 1~500 名铜级、501~1500 名铁级、其余非 0 分记活跃度。</span>
-      <button class="mini primary" onclick="syncGroupOfficialContests('month')">🔄 同步本月</button>
-      <button class="mini primary" onclick="syncGroupOfficialContests('quarter')">🔄 同步三月内</button>
-      <button class="mini" onclick="pollGroupOfficialSync()">查看同步进度</button>
-      <span class="hint-inline" id="groupOfficialSyncHint"></span>
-    </div>
-    <div class="pbox" style="margin-top:10px"><h4>🥇 学生榜（按内容评分）</h4>
-      <div class="table-wrap"><table class="student-table">
-        <thead><tr><th>名次</th><th>姓名</th><th>年级/班级</th><th>团队</th><th>参赛场次</th><th>最佳名次</th><th>铜牌</th><th>铁牌</th><th>评分</th></tr></thead>
-        <tbody>${studentRows}</tbody>
-      </table></div>
-    </div>
-    <div class="pbox" style="margin-top:14px"><h4>📋 全部记录（姓名 / 排名 / 成绩）</h4>
-      <div class="table-wrap"><table class="student-table">
-        <thead><tr><th>姓名</th><th>年级/班级</th><th>比赛</th><th>级别</th><th>日期</th><th>排名</th><th>成绩</th><th>评级</th><th>评分</th></tr></thead>
-        <tbody>${recordRows}</tbody>
-      </table></div>
-    </div>
-    <div class="pbox" style="margin-top:14px"><h4>🎯 按比赛查看</h4>${contestCards}</div>`;
+  const pager = $("#officialRecordPager");
+  if (pager) pager.innerHTML = buildTablePager(all.length, _officialRecordPage, totalPages, pageSize, "goOfficialRecordPage");
 }
 
 async function pollGroupOfficialSync() {

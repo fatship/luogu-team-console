@@ -248,6 +248,18 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
             if uid is not None:
                 subs_by_uid[uid].append(s)
 
+    # 官方累计通过题数：优先使用洛谷用户主页 passedProblemCount。
+    # 同一 uid 可能有多个团队的 member 行，取其中最大的官方值。
+    # 本地提交去重只覆盖系统抓到的提交，作为官方值为 0 时的兜底。
+    official_solved_map: dict[int, int] = {}
+    for p in people:
+        vals = [
+            int(m.passed_problem_count or 0)
+            for m, _ in p["teams"]
+            if getattr(m, "passed_problem_count", 0)
+        ]
+        official_solved_map[p["uid"]] = max(vals) if vals else 0
+
     solved_map: dict[int, int] = {}
     month_solved_map: dict[int, int] = {}
     last_map: dict[int, datetime] = {}
@@ -312,7 +324,9 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
             "team_names": team_names,
             "team_ids": team_ids,
             "luogu_team_ids": luogu_team_ids,
-            "solved_count": solved_map.get(uid, 0),
+            "solved_count": official_solved_map.get(uid, 0) or solved_map.get(uid, 0),
+            # 官方通过的累计数（可能来自其他团队的 member 行），供前端标注口径。
+            "official_solved_count": official_solved_map.get(uid, 0),
             "month_solved_count": month_solved_map.get(uid, 0),
             "content_score": score_by_uid.get(uid, {}).get("total", 0),
             "last_submit_at": last.isoformat() if last else None,
@@ -375,7 +389,10 @@ async def group_summary(session: AsyncSession, group_id: int, low_days: int = 14
     return {
         "member_count": len(members_out),
         "team_count": len(team_counter),
-        "total_solved": sum(solved_map.values()),
+        "total_solved": sum(
+            official_solved_map.get(p["uid"], 0) or solved_map.get(p["uid"], 0)
+            for p in people
+        ),
         "active_count": active_count,
         "idle_count": len(low_active),
         "status_distribution": status_distribution,

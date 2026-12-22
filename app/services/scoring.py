@@ -93,11 +93,18 @@ async def group_contest_stats(
         )
     ).all()
 
-    # 比赛 id -> 名称
+    # 比赛 id -> 名称 / 时间
     contest_rows = (
         await session.scalars(select(Contest).where(Contest.team_id.in_(team_ids)))
     ).all()
     contest_names = {c.luogu_contest_id: c.name for c in contest_rows}
+    contest_meta = {c.luogu_contest_id: c for c in contest_rows}
+
+    def contest_date(cid: int) -> str:
+        meta = contest_meta.get(cid)
+        if meta and meta.start_time:
+            return meta.start_time.strftime("%Y-%m-%d")
+        return ""
 
     # 按学生聚合
     by_uid: dict[int, list[dict]] = defaultdict(list)
@@ -107,6 +114,7 @@ async def group_contest_stats(
             {
                 "contest_id": p.contest_id,
                 "contest_name": contest_names.get(p.contest_id, f"比赛{p.contest_id}"),
+                "contest_date": contest_date(p.contest_id),
                 "rank": p.rank,
                 "participant_count": p.participant_count,
                 "score": p.score,
@@ -136,16 +144,30 @@ async def group_contest_stats(
     for i, m in enumerate(members, start=1):
         m["position"] = i
 
-    # 参赛比赛清单（去重）
+    # 参赛比赛清单（去重）：按开赛时间倒序，避免取到最旧的 12 场。
+    # 同时为每场比赛预聚合统计，供「比赛清单 → 比赛详情」直接展示。
     contest_ids = sorted({p.contest_id for p in parts})
-    contests = [
-        {
-            "contest_id": cid,
-            "name": contest_names.get(cid, f"比赛{cid}"),
-            "participants": sum(1 for m in members for r in m["records"] if r["contest_id"] == cid),
-        }
-        for cid in contest_ids
-    ]
+    contests: list[dict] = []
+    for cid in contest_ids:
+        recs = [r for m in members for r in m["records"] if r["contest_id"] == cid]
+        ranks = [r["rank"] for r in recs if r["rank"] > 0]
+        scores = [r["score"] for r in recs]
+        meta = contest_meta.get(cid)
+        contests.append(
+            {
+                "contest_id": cid,
+                "name": contest_names.get(cid, f"比赛{cid}"),
+                "date": contest_date(cid),
+                "start_time": meta.start_time.isoformat() if meta and meta.start_time else "",
+                "participants": len(recs),
+                "total_participants": max((r["participant_count"] for r in recs), default=0),
+                "best_rank": min(ranks) if ranks else None,
+                "avg_rank": round(sum(ranks) / len(ranks), 1) if ranks else None,
+                "avg_score": round(sum(scores) / len(scores)) if scores else None,
+                "total_points": sum(r["points"] for r in recs),
+            }
+        )
+    contests.sort(key=lambda c: (c["start_time"], c["contest_id"]), reverse=True)
 
     return {
         "group": {"id": group.id, "name": group.name},

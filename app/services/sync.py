@@ -68,14 +68,35 @@ async def _upsert_problem(
 
 
 async def sync_members(client: LuoguClient, session: AsyncSession, team: Team) -> int:
-    """拉取团队成员并入库。返回成员数量。"""
+    """拉取团队成员并入库。返回成员数量。
+
+    同时从洛谷用户主页抓取官方累计通过题数（passedProblemCount），
+    这是洛谷「难易度统计」的权威口径，与本地提交去重的数量往往差很多。
+    """
     members = await client.get_team_members(team.luogu_team_id)
+    # uid -> 官方累计通过题数；同一 uid 在多个团队只请求一次
+    passed_map: dict[int, int] = {}
+    now = datetime.utcnow()
     count = 0
     for m in members:
         user = m.get("user") or m
         uid = user.get("uid")
         if uid is None:
             continue
+        # 成员列表接口本身可能带 passedProblemCount
+        passed = user.get("passedProblemCount") or m.get("passedProblemCount")
+        if passed is None and uid not in passed_map:
+            try:
+                detail = await client.get_user_data(int(uid))
+                u = (detail or {}).get("user") or {}
+                passed = u.get("passedProblemCount")
+            except Exception:
+                passed = None
+        if passed is not None:
+            try:
+                passed_map[int(uid)] = int(passed)
+            except (TypeError, ValueError):
+                pass
         name = user.get("name") or m.get("name") or str(uid)
         nickname = m.get("nickname") or m.get("teamName") or ""
         role = m.get("role") or "member"
@@ -90,12 +111,17 @@ async def sync_members(client: LuoguClient, session: AsyncSession, team: Team) -
                     luogu_name=name,
                     team_nickname=nickname,
                     role=str(role),
+                    passed_problem_count=passed_map.get(int(uid), 0),
+                    passed_synced_at=now if int(uid) in passed_map else None,
                 )
             )
         else:
             existing.luogu_name = name
             existing.team_nickname = nickname
             existing.role = str(role)
+            if int(uid) in passed_map:
+                existing.passed_problem_count = passed_map[int(uid)]
+                existing.passed_synced_at = now
         count += 1
     await session.commit()
     return count

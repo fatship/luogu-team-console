@@ -58,6 +58,10 @@ class Member(Base):
     joined_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     last_submit_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     last_sync_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # 洛谷官方累计通过题数（user.passedProblemCount），与本地抓取的提交去重口径不同。
+    # 0 表示尚未抓到官方数据，展示时回退到本地提交去重值。
+    passed_problem_count: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    passed_synced_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     # 退队标记：True 表示该学生已加入"退队名单"，不再计入任何团队统计。
     left_team: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     # 毕业标记：高三升级后转为毕业，同样不计入团队统计。

@@ -365,6 +365,13 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     # v0.9.8 / v0.9.9：以洛谷 uid 作为"人"的唯一标识，统一成果/账号/成员归属。
     ("v0.9.8", _migrate_uid_identity),
     ("v0.9.9", _migrate_luogu_award_uid),
+    # v0.10.0：成员表增加洛谷官方累计通过题数与抓取时间。
+    ("v0.10.0", lambda c: (
+        _ensure_column(c, "members", "passed_problem_count",
+                       "ALTER TABLE members ADD COLUMN passed_problem_count INTEGER NOT NULL DEFAULT 0"),
+        _ensure_column(c, "members", "passed_synced_at",
+                       "ALTER TABLE members ADD COLUMN passed_synced_at DATETIME"),
+    )),
 ]
 
 

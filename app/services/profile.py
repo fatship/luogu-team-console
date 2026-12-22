@@ -216,8 +216,26 @@ async def build_profile(
     candidates = sorted(tag_counter.items(), key=lambda x: -x[1])
     recommend = [name for name, _ in candidates if tag_counter[name] < 2][:5]
 
+    # 累计通过题数：优先采用洛谷官方 user.passedProblemCount（members 表保存）。
+    # 同一 uid 跨团队可能有多条 member 行，取其中最大的官方值。
+    # 本地去重提交数只覆盖系统抓到的提交，作为官方值为 0 时的兜底。
+    # 难度 / 标签 / 趋势等明细仍基于本地提交，因为官方接口不提供单个学生的难度分布。
+    official_solved = 0
+    if getattr(member, "luogu_uid", None):
+        official_rows = (
+            await session.scalars(
+                select(Member.passed_problem_count).where(
+                    Member.luogu_uid == member.luogu_uid,
+                    Member.passed_problem_count > 0,
+                )
+            )
+        ).all()
+        official_solved = max((int(v or 0) for v in official_rows), default=0)
+
     return {
-        "solved_count": len(pid_list),
+        "solved_count": official_solved or len(pid_list),
+        "official_solved_count": official_solved,
+        "local_solved_count": len(pid_list),
         "difficulty": dict(diff_counter),
         "difficulty_detail": difficulty_detail,
         "daily": daily,
@@ -302,14 +320,29 @@ async def home_notices(
         ).scalar_one_or_none()
         last_submit = row.last_submit_at if row else None
 
-        # 统计已完成题目数（去重）
-        solved = await session.scalar(
-            select(func.count(Submission.id.distinct())).where(
-                Submission.member_id == s.member_id,
-                (Submission.score >= 100) | (Submission.status == 12),
+        # 累计通过题数：优先用洛谷官方值（同一 uid 取最大值），本地去重兜底。
+        official_solved = 0
+        if s.luogu_uid:
+            official_rows = (
+                await session.scalars(
+                    select(Member.passed_problem_count).where(
+                        Member.luogu_uid == s.luogu_uid,
+                        Member.passed_problem_count > 0,
+                    )
+                )
+            ).all()
+            official_solved = max((int(v or 0) for v in official_rows), default=0)
+        if official_solved:
+            solved = official_solved
+        else:
+            solved = int(
+                await session.scalar(
+                    select(func.count(Submission.id.distinct())).where(
+                        Submission.member_id == s.member_id,
+                        (Submission.score >= 100) | (Submission.status == 12),
+                    )
+                ) or 0
             )
-        )
-        solved = int(solved or 0)
 
         item = {
             "student_id": s.id,

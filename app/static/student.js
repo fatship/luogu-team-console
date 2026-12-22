@@ -475,7 +475,18 @@ function renderAchievements() {
   renderAwardPodium(items);
 }
 
-// 成果墙：按月份分段的时间线，呈现持续积累的过程
+// 成果墙：蛇形时间线——严格按时间从早到晚，逐行左右折返，越往后越接近现在
+let _snakeItems = [];
+let _snakePerRow = 0;
+let _snakeObserver = null;
+
+// 每行放几项：宽屏（成果墙独占整行）3 列，中屏 2 列，窄屏 1 列
+function snakePerRow(width) {
+  if (width >= 900) return 3;
+  if (width >= 560) return 2;
+  return 1;
+}
+
 function renderAwardWall(items) {
   const wall = $("#awardWall");
   if (!wall) return;
@@ -489,42 +500,121 @@ function renderAwardWall(items) {
       (span > 1 ? ` · 跨越 ${span} 个月` : "");
   }
   if (!items.length) {
+    _snakeItems = [];
+    _snakePerRow = 0;
     wall.innerHTML = `<div class="hint">还没有成果记录。提交奖项并通过审批，或同步洛谷公开赛成绩后，这里会按时间呈现你的努力轨迹。</div>`;
     return;
   }
-  const groups = new Map();
-  items.forEach(a => {
-    const month = /^\d{4}-\d{2}/.test(a.date || "") ? a.date.slice(0, 7) : "未注明日期";
-    if (!groups.has(month)) groups.set(month, []);
-    groups.get(month).push(a);
+  // 时间从前到后：早 → 晚；无日期的排最后；同一天按分值从低到高
+  _snakeItems = items.slice().sort((a, b) => {
+    const da = /^\d{4}/.test(a.date || "") ? a.date : "9999-99-99";
+    const db = /^\d{4}/.test(b.date || "") ? b.date : "9999-99-99";
+    return da.localeCompare(db) || (a.points || 0) - (b.points || 0);
   });
-  const months = Array.from(groups.keys()).sort((a, b) => b.localeCompare(a));
-  wall.innerHTML = months.map(month => `
-    <div class="timeline-month">
-      <div class="timeline-month-label">
-        <span>${esc(monthLabel(month))}</span>
-        <span class="timeline-month-count">${groups.get(month).length} 项</span>
-      </div>
-      <div class="timeline-month-items">
-        ${groups.get(month).map(a => `
-          <div class="timeline-item">
-            <div class="timeline-dot medal-${esc(a.level)}">${MEDAL_EMOJI[a.level] || "🏅"}</div>
-            <div class="timeline-card">
-              <div class="timeline-head">
-                <b>${esc(a.title)}</b>
-                <span class="medal-tag medal-${esc(a.level)}">${esc(ratingText(a))}</span>
+  rebuildSnakeWall();
+  ensureSnakeObserver();
+}
+
+function rebuildSnakeWall() {
+  const wall = $("#awardWall");
+  if (!wall || !_snakeItems.length) return;
+  const perRow = snakePerRow(wall.clientWidth || 1000);
+  _snakePerRow = perRow;
+  const rows = [];
+  for (let i = 0; i < _snakeItems.length; i += perRow) rows.push(_snakeItems.slice(i, i + perRow));
+  const total = _snakeItems.length;
+  let seq = 0;
+  wall.innerHTML = `
+    <div class="snake-wrap" id="snakeWrap" style="--cols:${perRow}">
+      <svg class="snake-svg" id="snakeSvg" aria-hidden="true"></svg>
+      ${rows.map((row, ri) => {
+        const dirCls = ri % 2 ? "rtl" : "ltr";
+        return `<div class="snake-row ${dirCls}${row.length < perRow ? " single" : ""}">
+          ${row.map(a => {
+            seq += 1;
+            const flags = [];
+            if (seq === 1) flags.push("起点");
+            if (seq === total) flags.push("现在");
+            return `<div class="snake-node">
+              <div class="snake-dot-wrap">
+                <div class="snake-dot medal-${esc(a.level)}">${MEDAL_EMOJI[a.level] || "🏅"}</div>
               </div>
-              <div class="timeline-meta">
-                <span class="source-badge ${esc(a.source)}">${esc(SOURCE_LABEL[a.source] || a.source)}</span>
-                <span>${esc(a.date || "日期未填")}</span>
-                <span class="timeline-points">+${a.points}</span>
+              <div class="snake-card">
+                <div class="timeline-head">
+                  <b>${esc(a.title)}</b>
+                  <span class="medal-tag medal-${esc(a.level)}">${esc(ratingText(a))}</span>
+                </div>
+                <div class="timeline-meta">
+                  ${flags.map(f => `<span class="snake-flag">${f}</span>`).join("")}
+                  <span class="source-badge ${esc(a.source)}">${esc(SOURCE_LABEL[a.source] || a.source)}</span>
+                  <span>${esc(a.date || "日期未填")}</span>
+                  <span class="timeline-points">+${a.points}</span>
+                </div>
+                ${a.detail ? `<div class="sub">${esc(a.detail)}</div>` : ""}
+                ${a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看证书</a>` : ""}
               </div>
-              ${a.detail ? `<div class="sub">${esc(a.detail)}</div>` : ""}
-              ${a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看证书</a>` : ""}
-            </div>
-          </div>`).join("")}
-      </div>
-    </div>`).join("");
+            </div>`;
+          }).join("")}
+        </div>`;
+      }).join("")}
+    </div>`;
+  requestAnimationFrame(() => requestAnimationFrame(drawSnakePath));
+}
+
+function ensureSnakeObserver() {
+  const wall = $("#awardWall");
+  if (!wall || typeof ResizeObserver === "undefined") return;
+  if (_snakeObserver) _snakeObserver.disconnect();
+  _snakeObserver = new ResizeObserver(() => {
+    const width = wall.clientWidth;
+    if (!width || !_snakeItems.length) return;
+    if (snakePerRow(width) !== _snakePerRow) rebuildSnakeWall();
+    else drawSnakePath();
+  });
+  _snakeObserver.observe(wall);
+}
+
+// 用一条 SVG 路径把所有奖牌圆点按时间顺序串起来，行尾自然折返到下一行
+function drawSnakePath() {
+  const wrap = $("#snakeWrap");
+  const svg = $("#snakeSvg");
+  if (!wrap || !svg) return;
+  const wr = wrap.getBoundingClientRect();
+  if (wr.width < 2 || wr.height < 2) return; // 所在标签页隐藏时跳过，显示后由 ResizeObserver 重绘
+  const dots = Array.from(wrap.querySelectorAll(".snake-dot"));
+  const pts = dots.map(d => {
+    const r = d.getBoundingClientRect();
+    return { x: r.left + r.width / 2 - wr.left, y: r.top + r.height / 2 - wr.top };
+  });
+  svg.setAttribute("width", Math.ceil(wr.width));
+  svg.setAttribute("height", Math.ceil(wr.height));
+  svg.setAttribute("viewBox", `0 0 ${wr.width} ${wr.height}`);
+  if (pts.length < 2) { svg.innerHTML = ""; return; }
+  const radius = 22;
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if (Math.abs(a.y - b.y) < 1 || Math.abs(a.x - b.x) < 1) {
+      d += ` L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+      continue;
+    }
+    // 行尾向下、再横向折返，转角做成圆弧
+    const dir = b.x > a.x ? 1 : -1;
+    const r = Math.min(radius, Math.abs(b.y - a.y) / 2, Math.abs(b.x - a.x) / 2);
+    d += ` L ${a.x.toFixed(1)} ${(b.y - r).toFixed(1)}`;
+    d += ` Q ${a.x.toFixed(1)} ${b.y.toFixed(1)} ${(a.x + dir * r).toFixed(1)} ${b.y.toFixed(1)}`;
+    d += ` L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+  }
+  svg.innerHTML = `<defs>
+      <linearGradient id="snakeGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#60a5fa"/>
+        <stop offset="55%" stop-color="#2563eb"/>
+        <stop offset="100%" stop-color="#f59e0b"/>
+      </linearGradient>
+    </defs>
+    <path class="snake-path-base" d="${d}"/>
+    <path class="snake-path-line" d="${d}"/>
+    <path class="snake-path-flow" d="${d}"/>`;
 }
 
 // 领奖台：全部成果（证书 + 公开赛）按评级取前三，不足则空置

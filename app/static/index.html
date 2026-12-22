@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=32" />
+  <link rel="stylesheet" href="/assets/styles.css?v=37" />
 </head>
 <body>
   <header class="topbar">
@@ -420,7 +420,8 @@
         <option>6班</option><option>7班</option><option>8班</option><option>9班</option><option>10班</option>
         <option>11班</option><option>12班</option><option>13班</option><option>14班</option><option>15班</option>
         <option>16班</option><option>17班</option><option>18班</option><option>19班</option><option>20班</option>
-        <option>英才班</option><option>创新班</option>
+        <option>英才1班</option><option>英才2班</option>
+        <option>创新1班</option><option>创新2班</option>
       </select>
       <label>教练备注</label><textarea id="editNotes" placeholder="补充说明（可选）"></textarea>
       <div class="modal-actions">
@@ -474,6 +475,19 @@
     </div>
   </div>
 
+  <!-- 兴趣组比赛详情弹窗 -->
+  <div id="contestDetailModal" class="modal hidden">
+    <div class="modal-card wide">
+      <h3 id="contestDetailTitle">比赛详情</h3>
+      <div id="contestDetailInfo" class="hint">加载中…</div>
+      <div id="contestDetailStats" class="profile-summary"></div>
+      <div id="contestDetailBody" class="table-wrap" style="max-height:55vh;overflow:auto"></div>
+      <div class="modal-actions">
+        <button class="mini" onclick="closeContestDetail()">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 奖项审批弹窗 -->
   <div id="awardModal" class="modal hidden">
     <div class="modal-card">
@@ -523,6 +537,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=32"></script>
+  <script src="/assets/app.js?v=37"></script>
 </body>
 </html>

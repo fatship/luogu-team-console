@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=32" />
+  <link rel="stylesheet" href="/assets/styles.css?v=34" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -52,7 +52,8 @@
           <option>6班</option><option>7班</option><option>8班</option><option>9班</option><option>10班</option>
           <option>11班</option><option>12班</option><option>13班</option><option>14班</option><option>15班</option>
           <option>16班</option><option>17班</option><option>18班</option><option>19班</option><option>20班</option>
-          <option>英才班</option><option>创新班</option>
+          <option>英才1班</option><option>英才2班</option>
+          <option>创新1班</option><option>创新2班</option>
         </select>
         <label>当前密码</label>
         <input id="setupOldPwd" type="password" placeholder="初始密码为洛谷用户名" required />
@@ -69,7 +70,7 @@
     <section class="page hidden" id="tab-info">
       <section class="panel">
         <h2>个人信息维护</h2>
-        <div class="hint">班级从下拉列表选择（1–20班 / 英才班 / 创新班）；修改后管理员端同步的备注不会覆盖你的手动设置。</div>
+        <div class="hint">班级从下拉列表选择（1–20班 / 英才1–2班 / 创新1–2班）；修改后管理员端同步的备注不会覆盖你的手动设置。</div>
         <form id="infoForm" class="student-form">
           <label>姓名</label>
           <input id="infoName" placeholder="真实姓名" />
@@ -89,7 +90,8 @@
             <option>6班</option><option>7班</option><option>8班</option><option>9班</option><option>10班</option>
             <option>11班</option><option>12班</option><option>13班</option><option>14班</option><option>15班</option>
             <option>16班</option><option>17班</option><option>18班</option><option>19班</option><option>20班</option>
-            <option>英才班</option><option>创新班</option>
+            <option>英才1班</option><option>英才2班</option>
+            <option>创新1班</option><option>创新2班</option>
           </select>
           <label>备注</label>
           <textarea id="infoNotes" placeholder="补充说明（可选）"></textarea>
@@ -190,41 +192,37 @@
 
     <!-- 成果呈现 -->
     <section class="page hidden" id="tab-awards">
-      <section class="panel content-score-panel">
-        <div class="content-score-head">
-          <div>
-            <h2>内容评分 <span class="hint-inline" id="contentScoreTotal">—</span></h2>
-            <div class="hint">证书、组内比赛名次、洛谷官方公开赛成绩统一折算</div>
+      <section class="award-top-row">
+        <section class="panel content-score-panel">
+          <div class="content-score-head">
+            <div>
+              <h2>内容评分 <span class="hint-inline" id="contentScoreTotal">—</span></h2>
+              <div class="hint">证书、组内比赛名次、洛谷官方公开赛成绩统一折算</div>
+            </div>
+            <div class="sync-month-btns">
+              <button class="mini primary" id="syncLuoguMonth" type="button" data-scope="month">同步本月</button>
+              <button class="mini primary" id="syncLuogu3Months" type="button" data-scope="quarter">同步三月内</button>
+              <button class="mini primary" id="syncLuoguYear" type="button" data-scope="year">同步本年度</button>
+              <button class="mini primary" id="syncLuogu3Years" type="button" data-scope="3years">同步三年内</button>
+            </div>
           </div>
-          <div class="sync-month-btns">
-            <button class="mini primary" id="syncLuoguMonth" type="button" data-scope="month">同步本月</button>
-            <button class="mini primary" id="syncLuogu3Months" type="button" data-scope="quarter">同步三月内</button>
-            <button class="mini primary" id="syncLuoguYear" type="button" data-scope="year">同步本年度</button>
-            <button class="mini primary" id="syncLuogu3Years" type="button" data-scope="3years">同步三年内</button>
-          </div>
-        </div>
-        <div class="score-breakdown" id="contentScoreBreakdown"></div>
+          <div class="score-breakdown" id="contentScoreBreakdown"></div>
+        </section>
+        <section class="panel award-podium-panel">
+          <h2>最强三项</h2>
+          <div id="awardPodium" class="podium"></div>
+          <div class="hint">从已认证证书与洛谷公开赛成绩中，按奖牌等级与星级自动选出最好的三次；不足三项时其余位置空置。</div>
+        </section>
       </section>
-      <section class="award-show-layout">
-        <div class="award-wall-panel">
-          <section class="panel">
-            <h2>成果墙 <span class="hint-inline" id="awardWallSummary"></span></h2>
-            <div class="hint">已认证证书与洛谷公开赛成绩按时间串成成长轨迹，每一个点都是持续努力的印记。</div>
-            <div id="awardWall" class="award-timeline"></div>
-          </section>
-        </div>
-        <div class="award-podium-panel">
-          <section class="panel">
-            <h2>最强三项</h2>
-            <div id="awardPodium" class="podium"></div>
-            <div class="hint">从已认证证书与洛谷公开赛成绩中，按奖牌等级与星级自动选出最好的三次；不足三项时其余位置空置。</div>
-          </section>
-        </div>
+      <section class="panel award-wall-panel">
+        <h2>成果墙 <span class="hint-inline" id="awardWallSummary"></span></h2>
+        <div class="hint">从左上角的「起点」出发，逐行左右折返、按时间从早到晚一路走到「现在」——这是你一步步走来的成长轨迹。</div>
+        <div id="awardWall" class="award-timeline"></div>
       </section>
     </section>
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=32"></script>
+  <script src="/assets/student.js?v=34"></script>
 </body>
 </html>
