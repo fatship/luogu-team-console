@@ -17,6 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import config
 from ..models import (
+    ROLE_LABELS,
+    ROLE_SYSADMIN,
+    ROLE_TEACHER,
     Admin,
     AdminSession,
     Student,
@@ -60,12 +63,14 @@ def ensure_default_admin(conn) -> None:
         return
     password = config.ADMIN_PASSWORD or secrets.token_urlsafe(9)
     password_hash, salt = hash_password(password)
+    # 初始账号的用户名若就是系统管理员用户名，则直接是系统管理员；否则按内容管理员处理
+    role = ROLE_SYSADMIN if username.strip().lower() == config.SYSADMIN_USERNAME.lower() else ROLE_TEACHER
     conn.execute(
         text(
-            "INSERT INTO admins (username, password_hash, salt, created_at, password_changed_at) "
-            "VALUES (:u, :h, :s, :t, :t)"
+            "INSERT INTO admins (username, password_hash, salt, role, created_at, password_changed_at) "
+            "VALUES (:u, :h, :s, :r, :t, :t)"
         ),
-        {"u": username, "h": password_hash, "s": salt, "t": utcnow()},
+        {"u": username, "h": password_hash, "s": salt, "r": role, "t": utcnow()},
     )
     if not config.ADMIN_PASSWORD:
         logger.warning(
@@ -77,6 +82,15 @@ def ensure_default_admin(conn) -> None:
 
 async def get_admin(session: AsyncSession, username: str) -> Admin | None:
     return await session.scalar(select(Admin).where(Admin.username == username))
+
+
+def is_sysadmin(admin: Admin | None) -> bool:
+    """是否为系统管理员（可管理管理员账号）。"""
+    return bool(admin is not None and (admin.role or "") == ROLE_SYSADMIN)
+
+
+def role_label(admin: Admin | None) -> str:
+    return ROLE_LABELS.get(getattr(admin, "role", "") or "", "内容管理员")
 
 
 async def create_session(session: AsyncSession, admin_id: int) -> str:

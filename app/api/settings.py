@@ -14,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import async_session
 from ..luogu.client import LuoguClient
 from ..models import (
+    ROLE_LABELS,
+    ROLE_SYSADMIN,
+    ROLE_TEACHER,
     Admin,
     AdminCredential,
     AdminSession,
@@ -43,6 +46,16 @@ async def current_admin(
     return admin
 
 
+async def require_sysadmin(admin: Admin = Depends(current_admin)) -> Admin:
+    """管理员账号管理仅系统管理员可用，内容管理员返回 403。"""
+    if not auth_service.is_sysadmin(admin):
+        raise HTTPException(
+            status_code=403,
+            detail="仅系统管理员可以管理管理员账号",
+        )
+    return admin
+
+
 def _mask_client_id(value: str) -> str:
     if not value:
         return ""
@@ -59,6 +72,7 @@ class BindLuoguIn(BaseModel):
 class CreateAdminIn(BaseModel):
     username: str = Field(min_length=2, max_length=30)
     password: str = Field(min_length=6, max_length=128)
+    role: str = Field(default="teacher", max_length=20)
 
 
 # ---------- 洛谷凭证绑定 ----------
@@ -85,6 +99,10 @@ async def get_luogu_binding(
         "uid_cookie": cred.uid_cookie if cred else "",
         "bound_at": cred.updated_at.isoformat() if cred and cred.updated_at else None,
         "team_count": team_count,
+        "username": admin.username,
+        "role": admin.role or ROLE_TEACHER,
+        "role_label": auth_service.role_label(admin),
+        "is_sysadmin": auth_service.is_sysadmin(admin),
     }
 
 
@@ -196,7 +214,7 @@ async def unbind_luogu(
 
 @router.get("/admins")
 async def list_admins(
-    admin: Admin = Depends(current_admin),
+    admin: Admin = Depends(require_sysadmin),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     admins = (await session.scalars(select(Admin).order_by(Admin.id))).all()
@@ -212,6 +230,8 @@ async def list_admins(
         result.append({
             "id": a.id,
             "username": a.username,
+            "role": a.role or ROLE_TEACHER,
+            "role_label": ROLE_LABELS.get(a.role or ROLE_TEACHER, "内容管理员"),
             "is_self": a.id == admin.id,
             "created_at": a.created_at.isoformat() if a.created_at else None,
             "bound": bool(cred and cred.client_id and cred.uid_cookie),
@@ -225,32 +245,47 @@ async def list_admins(
 @router.post("/admins")
 async def create_admin(
     payload: CreateAdminIn,
-    admin: Admin = Depends(current_admin),
+    admin: Admin = Depends(require_sysadmin),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     uname = payload.username.strip().lower()
     if len(uname) < 2 or len(uname) > 30 or any(ch.isspace() for ch in uname):
         raise HTTPException(status_code=400, detail="管理员用户名需为 2~30 位且不能包含空格")
+    role = (payload.role or ROLE_TEACHER).strip().lower()
+    if role not in (ROLE_TEACHER, ROLE_SYSADMIN):
+        raise HTTPException(status_code=400, detail="管理员账号类型只能是内容管理员或系统管理员")
     exists = await session.scalar(
         select(Admin).where(func.lower(Admin.username) == uname)
     )
     if exists:
         raise HTTPException(status_code=400, detail=f"管理员账号 {uname} 已存在")
     password_hash, salt = auth_service.hash_password(payload.password)
-    new_admin = Admin(username=uname, password_hash=password_hash, salt=salt)
+    new_admin = Admin(
+        username=uname,
+        password_hash=password_hash,
+        salt=salt,
+        role=role,
+    )
     session.add(new_admin)
     await session.commit()
+    label = ROLE_LABELS.get(role, "内容管理员")
+    if role == ROLE_SYSADMIN:
+        msg = f"系统管理员账号 {uname} 已创建；请退出后用新账号登录"
+    else:
+        msg = f"内容管理员账号 {uname} 已创建；请退出后用新账号登录，并到「系统设置」绑定它自己的洛谷账号凭证"
     return {
         "ok": True,
-        "message": f"管理员账号 {uname} 已创建；请退出后用新账号登录，并到「系统设置」绑定它自己的洛谷账号凭证",
+        "message": msg,
         "id": new_admin.id,
+        "role": role,
+        "role_label": label,
     }
 
 
 @router.delete("/admins/{admin_id}")
 async def delete_admin(
     admin_id: int,
-    admin: Admin = Depends(current_admin),
+    admin: Admin = Depends(require_sysadmin),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     target = await session.get(Admin, admin_id)

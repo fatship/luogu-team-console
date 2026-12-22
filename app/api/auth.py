@@ -122,6 +122,9 @@ async def me(admin: Admin = Depends(current_admin)):
     return {
         "ok": True,
         "username": admin.username,
+        "role": admin.role or "teacher",
+        "role_label": auth_service.role_label(admin),
+        "is_sysadmin": auth_service.is_sysadmin(admin),
         "password_changed_at": admin.password_changed_at,
     }
 

@@ -290,8 +290,18 @@ class InterestGroup(Base):
     )
 
 
+ROLE_TEACHER = "teacher"
+ROLE_SYSADMIN = "admin"
+ROLE_LABELS = {ROLE_TEACHER: "内容管理员", ROLE_SYSADMIN: "系统管理员"}
+
+
 class Admin(Base):
-    """本地管理员账号。密码用 PBKDF2 加盐哈希存储。"""
+    """本地管理员账号。密码用 PBKDF2 加盐哈希存储。
+
+    role 区分两类账号：
+    - teacher（内容管理员）：绑定自己的洛谷凭证，管理自己名下的团队/学生/兴趣组；
+    - admin（系统管理员）：管理系统管理员账号的增删，不参与具体教学数据。
+    """
 
     __tablename__ = "admins"
 
@@ -299,6 +309,8 @@ class Admin(Base):
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(200))
     salt: Mapped[str] = mapped_column(String(64))
+    # 管理员账号类型：teacher / admin
+    role: Mapped[str] = mapped_column(String(20), default=ROLE_TEACHER, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     password_changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

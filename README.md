@@ -50,7 +50,7 @@
 
 ### 🔐 管理员登录与密码修改（最新）
 - **整个工作台均为管理员页面**：未登录访问任何页面会跳转 `/login`，未登录调用任何 API 返回 401；只有登录页和静态资源放行。
-- 管理员账号在首次启动（数据库为空）时自动创建：默认用户名 `admin`，可通过 `.env` 的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 指定；**未设置 `ADMIN_PASSWORD` 时会随机生成一个密码并打印在启动日志里**，登录后请立即修改。已存在管理员时不会覆盖改过的密码。
+- 管理员账号在首次启动（数据库为空）时自动创建：默认用户名 admin，可通过 `.env` 的 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 指定；**未设置 `ADMIN_PASSWORD` 时会随机生成一个密码并打印在启动日志里**，登录后请立即修改。已存在管理员时不会覆盖改过的密码。
 - 登录页输入账号密码后回跳登录前所在页面。顶部右侧显示当前管理员，提供「修改密码」与「退出」。
 - **修改密码**：需验证当前密码，新密码至少 6 位且不能与原密码相同；修改后**其他设备上的会话立即失效**，当前设备继续保持登录。
 - 实现：密码用 PBKDF2-HMAC-SHA256（20 万次迭代）+ 随机盐存储，绝不明文落库；会话 token 随机生成、存服务端 `admin_sessions` 表，浏览器只拿 `HttpOnly` + `SameSite=Lax` Cookie，12 小时过期；同一 IP+账号连续 5 次密码错误会锁定 5 分钟。
@@ -62,6 +62,12 @@
   - **管理员账号**：列出所有管理员及各自绑定/团队数，可新增独立管理员账号（用户名 + 初始密码）、删除其他管理员（不能删自己、不能删最后一个、名下有团队/兴趣组时需先移除）。
 - 团队/兴趣组归属管理员：添加团队时再次校验该团队在绑定洛谷账号的管理员权限范围内（`/user/mine/team` 中 `type>=2`），已属于其他管理员的团队不能重复添加；每个管理员的后台同步进度独立，互不阻塞。
 - 旧数据迁移（v0.11.0）：`teams` / `interest_groups` 增加 `owner_admin_id`，旧团队与兴趣组统一归最早管理员；`.env` 中的旧 Cookie 与团队 ID 自动导入该管理员，原部署升级后无需重新配置。
+
+### 🛡️ 内容管理员与系统管理员（v0.12.0）
+- 管理员账号分两类（`admins.role`）：
+  - **内容管理员（teacher）**：绑定自己的洛谷凭证，管理名下团队/学生/兴趣组；「🔐 系统设置」只保留「我的洛谷账号凭证」，管理员账号管理区块不再出现在页面上，直接调用 `/api/settings/admins*` 也会返回 403。原账号 `fatship` 在 v0.12.0 迁移中更名为 teacher。
+  - **系统管理员（admin）**：只负责管理员账号管理——登录后只显示「🔐 系统设置」，可新增内容管理员/系统管理员、删除其他账号，不参与任何团队数据。迁移会自动创建 admin（密码取 `SYSADMIN_PASSWORD`，未配置则随机生成并打印在启动日志中），登录后请尽快修改。
+- 新增/删除的边界继续有效：不能删自己、至少保留一个管理员、名下有团队或兴趣组的内容管理员需先移除才能删除。
 
 ### 🎓 学生端与双模式登录（v0.4）
 - 登录页默认 **学生登录**，可切换到 **管理员登录**；`/admin/login` 直达管理员模式，`/student/login` 直达学生模式。管理员账号不能走学生端，学生会话也不能访问管理端 API。
@@ -182,7 +188,7 @@ luogu-coach-workbench/
 1. 安装依赖
    ```bash
    cd luogu-coach-workbench
-   python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+   python -m venv .venv && source .venv/bin/activate   # Windows: .venvadminScriptsadminactivate
    pip install -r requirements.txt
    ```
 
@@ -372,7 +378,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 
 **管理员认证**
 - `POST /api/auth/login`（body `{username, password}`）、`POST /api/auth/logout`
-- `GET /api/auth/me`（当前管理员）、`POST /api/auth/change-password`（body `{old_password, new_password}`）
+- `GET /api/auth/me`（当前管理员，含 `role` / `role_label` / `is_sysadmin`）、`POST /api/auth/change-password`（body `{old_password, new_password}`）
 
 **学生端认证与学生中心**
 - `POST /api/student/login`（洛谷用户名，初始密码同用户名）、`POST /api/student/logout`、`GET /api/student/me`
@@ -390,7 +396,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 
 **🆕 系统设置（管理员）**
 - `GET /api/settings/luogu`（当前管理员绑定状态）、`PUT /api/settings/luogu`（body `{client_id, uid}`，校验并绑定/更换；名下团队不在新账号管理范围时拒绝）、`DELETE /api/settings/luogu`（解绑，名下有团队时 400）
-- `GET /api/settings/admins`（管理员列表）、`POST /api/settings/admins`（body `{username, password}` 新增管理员）、`DELETE /api/settings/admins/{admin_id}`（删除管理员：不能删自己 / 最后一个 / 名下有团队或兴趣组的）
+- `GET /api/settings/admins`（管理员列表，仅系统管理员）、`POST /api/settings/admins`（body `{username, password, role}`，`role` 取 `teacher`/`admin`，默认内容管理员；仅系统管理员）、`DELETE /api/settings/admins/{admin_id}`（删除管理员：不能删自己 / 最后一个 / 名下有团队或兴趣组的；仅系统管理员）
 
 **🆕 团队管理 / 兴趣组（虚拟班级）**
 - `GET /teams`（团队列表，含学生/成员/活跃数）、`POST /teams`（添加团队）、`DELETE /teams/{luogu_team_id}`（移除团队）、`POST /teams/{luogu_team_id}/sync`（同步指定团队）

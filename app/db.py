@@ -361,6 +361,75 @@ def _ensure_schema_migrations(conn) -> None:
     )
 
 
+def _migrate_admin_roles(conn) -> None:
+    """v0.12.0：管理员账号区分「内容管理员 / 系统管理员」。
+
+    - admins 增加 role 列（默认 teacher 内容管理员）；
+    - 原内容管理员账号 fatship 更名为 teacher；
+    - 若库中还没有系统管理员，则创建（或提升）SYSADMIN_USERNAME（默认 admin），
+      密码取 SYSADMIN_PASSWORD，未配置时随机生成并在启动日志打印一次。
+    """
+    import logging
+    import secrets
+
+    from . import config
+    from .models import utcnow
+    from .services.auth import hash_password
+
+    logger = logging.getLogger(__name__)
+    _ensure_column(
+        conn, "admins", "role",
+        "ALTER TABLE admins ADD COLUMN role VARCHAR(20) NOT NULL DEFAULT 'teacher'",
+    )
+
+    old = conn.execute(
+        text("SELECT id FROM admins WHERE username = 'fatship'")
+    ).fetchone()
+    taken = conn.execute(
+        text("SELECT id FROM admins WHERE username = 'teacher'")
+    ).fetchone()
+    if old and not taken:
+        conn.execute(
+            text("UPDATE admins SET username = 'teacher', role = 'teacher' WHERE id = :id"),
+            {"id": int(old[0])},
+        )
+        logger.warning("管理员账号 fatship 已更名为 teacher（内容管理员）")
+
+    sys_row = conn.execute(
+        text("SELECT id FROM admins WHERE role = 'admin' LIMIT 1")
+    ).fetchone()
+    if sys_row:
+        return
+
+    uname = (config.SYSADMIN_USERNAME or "admin").strip().lower() or "admin"
+    existing = conn.execute(
+        text("SELECT id FROM admins WHERE lower(username) = :u"), {"u": uname}
+    ).fetchone()
+    if existing:
+        conn.execute(
+            text("UPDATE admins SET role = 'admin' WHERE id = :id"),
+            {"id": int(existing[0])},
+        )
+        logger.warning("管理员账号 %s 已设为系统管理员", uname)
+        return
+
+    password = config.SYSADMIN_PASSWORD or secrets.token_urlsafe(9)
+    password_hash, salt = hash_password(password)
+    now = utcnow()
+    conn.execute(
+        text(
+            "INSERT INTO admins (username, password_hash, salt, role, created_at, password_changed_at) "
+            "VALUES (:u, :h, :s, 'admin', :t, :t)"
+        ),
+        {"u": uname, "h": password_hash, "s": salt, "t": now},
+    )
+    logger.warning(
+        "已创建系统管理员账号 %s，初始密码：%s（请登录后立即修改；也可在 .env 用 SYSADMIN_USERNAME / SYSADMIN_PASSWORD 指定）",
+        uname,
+        password,
+    )
+
+
 def _applied_versions(conn) -> set[str]:
     return {
         row[0]
@@ -456,6 +525,8 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     )),
     # v0.11.0：管理员独立绑定洛谷凭证，团队/兴趣组归属管理员。
     ("v0.11.0", _migrate_admin_isolation),
+    # v0.12.0：管理员账号区分内容管理员 / 系统管理员，fatship 更名 teacher，新建 admin。
+    ("v0.12.0", _migrate_admin_roles),
 ]
 
 

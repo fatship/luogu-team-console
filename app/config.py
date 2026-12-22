@@ -40,6 +40,11 @@ ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
 # 留空时首次启动随机生成一个密码，并在启动日志中打印一次；登录后请尽快修改
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 
+# 系统管理员账号（管理管理员账号的增删，不参与教学团队管理）
+SYSADMIN_USERNAME = os.getenv("SYSADMIN_USERNAME", "admin")
+# 留空时由 v0.12.0 迁移随机生成密码，并在启动日志中打印一次
+SYSADMIN_PASSWORD = os.getenv("SYSADMIN_PASSWORD", "")
+
 # 同步/监控相关默认参数
 # 每位成员最多回拉的提交页数（每页 20 条）。默认 3 页=60 条，覆盖"近期练习状态"；
 # 全量历史可用环境变量调大（但 100 人全量拉取会很慢，不建议）。

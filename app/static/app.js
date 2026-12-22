@@ -13,6 +13,7 @@ function toast(msg) {
 // 当前选中的团队（洛谷团队 ID）。所有数据类请求自动带上 team_id，实现团队隔离。
 let CURRENT_TEAM = Number(localStorage.getItem("current_team") || 0) || null;
 let _teamsCache = [];
+let ADMIN_ME = null;
 
 function withTeam(path) {
   if (!CURRENT_TEAM) return "/api" + path;
@@ -94,7 +95,19 @@ function esc(s) {
 // ================= 管理员会话 =================
 async function loadAdminInfo() {
   const me = await api("/auth/me");
+  ADMIN_ME = me || null;
   if (me && me.username) $("#adminName").textContent = me.username;
+  const tag = $("#adminRoleTag");
+  if (tag && me) {
+    tag.textContent = me.role_label || "内容管理员";
+    tag.className = "tag" + (me.is_sysadmin ? " ok" : "");
+  }
+  if (me && me.is_sysadmin) {
+    document.querySelectorAll(".nav-btn").forEach(b => {
+      if (b.dataset.page !== "settings") b.classList.add("hidden");
+    });
+    document.querySelectorAll(".team-switcher, #teamName").forEach(el => el.classList.add("hidden"));
+  }
 }
 
 async function logoutAdmin() {
@@ -185,6 +198,11 @@ function bindNav() {
 
 // ================= 首页 =================
 async function loadDashboard() {
+  if (ADMIN_ME && ADMIN_ME.is_sysadmin) {
+    $("#credStatus").textContent = "系统管理员";
+    $("#overview").innerHTML = `<div class="card"><div class="lbl">当前为系统管理员账号，负责管理员账号的增删与账号类型分配；团队、学生等教学内容请使用内容管理员账号登录。"></div></div>`;
+    return;
+  }
   const cfg = await api("/config");
   $("#credStatus").textContent = cfg.has_credentials
     ? `✔ 洛谷账号：${cfg.luogu_name || cfg.luogu_uid || "已绑定"}`
@@ -827,10 +845,17 @@ async function loadStatsPage() {
 
 // ================= 系统设置页 =================
 async function loadSettingsPage() {
-  const [bindData, adminData] = await Promise.all([
-    api("/settings/luogu"),
-    api("/settings/admins"),
-  ]);
+  const isSys = !!(ADMIN_ME && ADMIN_ME.is_sysadmin);
+  $("#luoguPanel").classList.toggle("hidden", isSys);
+  $("#adminPanel").classList.toggle("hidden", !isSys);
+  if (isSys) {
+    // 系统管理员只负责管理员账号管理，不参与团队数据
+    $("#credStatus").textContent = "系统管理员";
+    const adminData = await api("/settings/admins");
+    renderAdminList(adminData);
+    return;
+  }
+  const bindData = await api("/settings/luogu");
 
   const box = $("#luoguBindBox");
   $("#credStatus").textContent = (bindData && bindData.bound)
@@ -851,13 +876,16 @@ async function loadSettingsPage() {
     $("#clearLuoguBind").disabled = true;
   }
 
+}
+
+function renderAdminList(adminData) {
   const list = (adminData && adminData.admins) || [];
   $("#adminListSummary").textContent = `共 ${list.length} 个管理员账号`;
   $("#adminList").innerHTML = list.map(a => `
     <div class="row-item admin-row">
       <div>
-        <div class="name">${esc(a.username)} ${a.is_self ? '<span class="tag ok">当前登录</span>' : ""}</div>
-        <div class="sub">洛谷凭证：${a.bound ? `${esc(a.luogu_name || "已绑定")}（UID ${a.luogu_uid}）` : "未绑定"} · 名下团队 ${a.team_count} 个</div>
+        <div class="name">${esc(a.username)} <span class="tag">${esc(a.role_label || "内容管理员")}</span> ${a.is_self ? '<span class="tag ok">当前登录</span>' : ""}</div>
+        <div class="sub">${a.role === "admin" ? "系统管理员：负责管理员账号的增删，不参与团队数据" : `洛谷凭证：${a.bound ? `${esc(a.luogu_name || "已绑定")}（UID ${a.luogu_uid}）` : "未绑定"} · 名下团队 ${a.team_count} 个`}</div>
       </div>
       <div class="spacer"></div>
       ${a.is_self ? "" : `<button class="mini danger admin-del" data-id="${a.id}" data-name="${esc(a.username)}" type="button">删除账号</button>`}
@@ -901,7 +929,8 @@ async function addAdminAccount() {
   const password = $("#newAdminPassword").value;
   if (!username || !password) { toast("请填写新管理员用户名和初始密码"); return; }
   if (password.length < 6) { toast("初始密码至少 6 位"); return; }
-  const data = await api("/settings/admins", { method: "POST", body: JSON.stringify({ username, password }) });
+  const role = ($("#newAdminRole") || {}).value || "teacher";
+  const data = await api("/settings/admins", { method: "POST", body: JSON.stringify({ username, password, role }) });
   toast(data.message || (data.ok ? "已创建" : "创建失败"));
   if (data.ok) {
     $("#newAdminUsername").value = "";
@@ -2111,10 +2140,11 @@ bindCommon();
 (async function init() {
   await loadAdminInfo();
   await loadVersion();
-  await loadTeamSwitcher();
+  const isSys = !!(ADMIN_ME && ADMIN_ME.is_sysadmin);
+  if (!isSys) await loadTeamSwitcher();
   const hash = location.hash.replace("#", "");
   const [page, query] = hash.split("?");
-  showPage(PAGE_LOADERS[page] ? page : "home");
+  showPage(PAGE_LOADERS[page] ? page : (isSys ? "settings" : "home"));
   // 深链接：#groups?group=<id>&tab=learn|contest 自动展开兴趣组看板
   if (page === "groups" && query) {
     const params = new URLSearchParams(query);

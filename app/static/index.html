@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=38" />
+  <link rel="stylesheet" href="/assets/styles.css?v=39" />
 </head>
 <body>
   <header class="topbar">
@@ -17,6 +17,7 @@
     <div class="status" id="credStatus"></div>
     <div class="admin-area">
       <span class="admin-badge">👤 <span id="adminName">…</span></span>
+      <span class="tag" id="adminRoleTag"></span>
       <button type="button" class="mini" id="changePwdBtn" onclick="openPwdModal()">修改密码</button>
       <button type="button" class="mini" id="logoutBtn">退出</button>
     </div>
@@ -400,7 +401,7 @@
 
     <!-- ========== 系统设置 ========== -->
     <section class="page hidden" id="page-settings">
-      <section class="panel">
+      <section class="panel" id="luoguPanel">
         <h2>我的洛谷账号凭证 <span class="hint-inline" id="luoguBindSummary">加载中…</span></h2>
         <div class="hint">每个管理员账号独立绑定一个洛谷账号凭证，才能添加并同步该洛谷账号拥有管理员权限的团队。不同管理员账号绑定不同洛谷账号，各自管理各自团队的数据。</div>
         <div id="luoguBindBox" class="bind-box">加载中…</div>
@@ -412,7 +413,7 @@
         </div>
         <div class="hint">获取方式：浏览器登录 luogu.com.cn → F12 开发者工具 → Application（应用）→ Cookies → https://www.luogu.com.cn，复制 <code>__client_id</code> 与 <code>_uid</code> 的值。凭证仅保存在本系统，用于以该洛谷账号身份读取团队与同步数据。</div>
       </section>
-      <section class="panel">
+      <section class="panel hidden" id="adminPanel">
         <h2>管理员账号 <span class="hint-inline" id="adminListSummary"></span>
           <button class="mini" id="refreshSettings">刷新</button></h2>
         <div class="hint">每位教练使用独立管理员账号，登录后绑定自己的洛谷账号凭证。账号之间互相看不到对方名下的团队、学生与兴趣组。</div>
@@ -421,6 +422,10 @@
         <div class="form row-form">
           <input id="newAdminUsername" placeholder="管理员用户名（2~30 位）" autocomplete="off" />
           <input id="newAdminPassword" type="password" placeholder="初始密码（至少 6 位）" autocomplete="new-password" />
+          <select id="newAdminRole" title="账号类型">
+            <option value="teacher">内容管理员</option>
+            <option value="admin">系统管理员</option>
+          </select>
           <button id="addAdminBtn" class="primary">新增管理员</button>
         </div>
       </section>
@@ -566,6 +571,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=38"></script>
+  <script src="/assets/app.js?v=39"></script>
 </body>
 </html>
