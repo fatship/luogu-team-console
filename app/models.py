@@ -41,6 +41,10 @@ class Team(Base):
     luogu_team_id: Mapped[int] = mapped_column(unique=True, index=True)
     name: Mapped[str] = mapped_column(String(200), default="")
     description: Mapped[str] = mapped_column(Text, default="")
+    # 团队归属的管理员账号：不同管理员绑定各自的洛谷账号，各自管理自己的团队。
+    owner_admin_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("admins.id"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     # 上次一键升级时间（每个 9 月升级季只允许升级一次，防止误点连升两级）
     last_upgrade_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
@@ -276,6 +280,10 @@ class InterestGroup(Base):
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     color: Mapped[str] = mapped_column(String(20), default="#3b82f6")
+    # 兴趣组归属创建它的管理员账号，避免跨管理员共享/串看。
+    owner_admin_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("admins.id"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
@@ -293,6 +301,29 @@ class Admin(Base):
     salt: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     password_changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AdminCredential(Base):
+    """管理员账号绑定的洛谷登录凭证（每个管理员独立一份）。
+
+    只保存浏览器 Cookie 中的 __client_id 与 _uid；用于验证该洛谷账号的
+    管理员权限、列出其可管理团队、以及以该账号身份调用洛谷接口。
+    """
+
+    __tablename__ = "admin_luogu_credentials"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    admin_id: Mapped[int] = mapped_column(
+        ForeignKey("admins.id"), unique=True, index=True
+    )
+    client_id: Mapped[str] = mapped_column(String(500), default="")
+    uid_cookie: Mapped[str] = mapped_column(String(50), default="")
+    luogu_uid: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    luogu_name: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
 
 
 class AdminSession(Base):
@@ -454,4 +485,68 @@ class LuoguContestAward(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class ProblemCategory(Base):
+    """学生自定义的题目分类（如「动态规划」「需要复习」）。
+
+    按洛谷 uid 归属：一个账号的分类，跨团队档案都可见。
+    预置模板由 is_template 标记，学生可一键启用后再改名/改色/删除。
+    """
+
+    __tablename__ = "problem_categories"
+    __table_args__ = (
+        UniqueConstraint("luogu_uid", "name", name="uq_problem_cat_uid_name"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    luogu_uid: Mapped[int] = mapped_column(index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    color: Mapped[str] = mapped_column(String(20), default="#3b82f6")
+    icon: Mapped[str] = mapped_column(String(20), default="📁")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    is_template: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProblemArchive(Base):
+    """学生归档的题目：一道题一段做题感受，可挂到多个分类。
+
+    按洛谷 uid 归属，同一 uid 同一道题只归档一次（唯一约束）。
+    标题/难度做快照，避免题目表缺记录时无法显示。
+    """
+
+    __tablename__ = "problem_archives"
+    __table_args__ = (
+        UniqueConstraint("luogu_uid", "pid", name="uq_problem_archive_uid_pid"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    luogu_uid: Mapped[int] = mapped_column(index=True)
+    pid: Mapped[str] = mapped_column(String(30), index=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    difficulty: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")  # 做题感受
+    solved_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 首次完成时间
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class ProblemCategoryLink(Base):
+    """归档题目与分类的多对多关联：一道题可属于多个分类。"""
+
+    __tablename__ = "problem_category_links"
+    __table_args__ = (
+        UniqueConstraint("archive_id", "category_id", name="uq_problem_link"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    archive_id: Mapped[int] = mapped_column(
+        ForeignKey("problem_archives.id", ondelete="CASCADE"), index=True
+    )
+    category_id: Mapped[int] = mapped_column(
+        ForeignKey("problem_categories.id", ondelete="CASCADE"), index=True
     )

@@ -79,6 +79,7 @@ function showTab(tab) {
   $$(".page").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + tab));
   if (tab === "profile") loadProfile();
   if (tab === "completed") loadCompleted(CURRENT_MONTH);
+  if (tab === "notes") loadNotes();
   if (tab === "apply" || tab === "awards") loadAwards();
   if (tab === "awards") loadContentScore();
 }
@@ -828,6 +829,692 @@ function bindAwardForm() {
 }
 
 // ---------- 初始化 ----------
+// ---------- 题目分类（个人题目知识库） ----------
+let _notesData = null;
+let _noteCatFilter = 0;       // 0 = 全部
+let _noteSearch = "";
+let _noteModalMode = "add";   // add | edit
+let _noteEditId = null;
+let _algTreeData = null;      // 洛谷官方算法分类图
+let _algTreeOpen = false;
+let _algActiveRoot = null;    // 当前选中的官方大类
+let _algSearch = "";          // 算法分类图搜索词
+let _algSelected = new Set(); // 待加入的算法名称
+let _notePickPrefix = "P";    // 选题 Tab: P / B / other
+let _notePickPage = 1;
+let _notePickKeyword = "";
+let _notePickPid = null;      // 当前选中的题目 pid
+
+async function loadNotes() {
+  const [data, tree] = await Promise.all([
+    api("/api/student/question-notes"),
+    api("/api/student/question-notes/algorithm-tree"),
+  ]);
+  if (!data.ok) { toast(data.message || "加载失败"); return; }
+  _notesData = data;
+  if (tree.ok) _algTreeData = tree;
+  renderNoteTemplates();
+  renderNoteCategories();
+  renderNoteArchives();
+  if (_algTreeOpen) renderAlgTree();
+}
+
+// 洛谷官方算法分类图：左侧大类列表 + 右侧算法标签网格
+function algFilteredRoots() {
+  const roots = _algTreeData?.tree || [];
+  const q = _algSearch.trim().toLowerCase();
+  if (!q) return roots;
+  return roots.filter(r =>
+    r.name.toLowerCase().includes(q) ||
+    (r.children || []).some(c => c.name.toLowerCase().includes(q))
+  );
+}
+
+function algUpdateSelectedCount() {
+  const el = $("#algSelectedCount");
+  if (el) el.textContent = `已选 ${_algSelected.size} 项`;
+}
+
+function algRenderDetail() {
+  const body = $("#algMainBody");
+  if (!body) return;
+  const roots = algFilteredRoots();
+  const root = roots.find(r => r.name === _algActiveRoot) || roots[0];
+  if (!root) {
+    body.innerHTML = '<div class="hint" style="padding:20px;text-align:center">没有匹配的算法分类</div>';
+    return;
+  }
+  _algActiveRoot = root.name;
+  const existing = new Set(_algTreeData.existing || []);
+  const q = _algSearch.trim().toLowerCase();
+  const kids = root.children || [];
+  const shown = q && !root.name.toLowerCase().includes(q)
+    ? kids.filter(k => k.name.toLowerCase().includes(q))
+    : kids;
+  const rootAdded = existing.has(root.name);
+
+  body.innerHTML = `
+    <div class="alg-main-head">
+      <div class="alg-main-title">
+        <strong>${esc(root.name)}</strong>
+        <span>${shown.length} 个子算法${rootAdded ? " · 大类已加入" : ""}</span>
+      </div>
+      <div class="alg-main-actions">
+        <button class="mini" id="algSelectAll" type="button">全选本类</button>
+        <button class="mini" id="algUnselectAll" type="button">取消本类</button>
+        ${rootAdded ? "" : `<button class="mini primary" id="algAddWhole" type="button">加入整个大类</button>`}
+      </div>
+    </div>
+    <div class="alg-child-grid">
+      ${shown.map(k => {
+        const added = existing.has(k.name);
+        const checked = added || _algSelected.has(k.name);
+        return `<label class="alg-chip ${added ? "is-added" : ""}">
+          <input type="checkbox" class="alg-cb" value="${esc(k.name)}" ${checked ? "checked" : ""} ${added ? "disabled" : ""} />
+          <span title="${esc(k.name)}">${esc(k.name)}</span>
+          ${added ? '<span class="alg-added">已加入</span>' : ""}
+        </label>`;
+      }).join("") || '<div class="hint" style="padding:16px">本类没有匹配的算法</div>'}
+    </div>`;
+
+  $$(".alg-cb").forEach(cb => cb.addEventListener("change", () => {
+    if (cb.checked) _algSelected.add(cb.value);
+    else _algSelected.delete(cb.value);
+    algUpdateSelectedCount();
+  }));
+  $("#algSelectAll")?.addEventListener("click", () => {
+    $$(".alg-cb:not(:disabled)").forEach(cb => { cb.checked = true; _algSelected.add(cb.value); });
+    algUpdateSelectedCount();
+  });
+  $("#algUnselectAll")?.addEventListener("click", () => {
+    $$(".alg-cb:not(:disabled)").forEach(cb => { cb.checked = false; _algSelected.delete(cb.value); });
+    algUpdateSelectedCount();
+  });
+  $("#algAddWhole")?.addEventListener("click", () => addWholeAlgorithmRoot(root.name));
+}
+
+function renderAlgTree() {
+  const box = $("#noteAlgTree");
+  if (!_algTreeData?.tree) {
+    box.innerHTML = '<div class="hint">算法分类图加载失败 <button class="mini" onclick="loadNotes()" type="button">重试</button></div>';
+    return;
+  }
+  const existing = new Set(_algTreeData.existing || []);
+  const roots = algFilteredRoots();
+  if (!_algActiveRoot || !roots.some(r => r.name === _algActiveRoot)) {
+    _algActiveRoot = roots[0]?.name || null;
+  }
+
+  const rootItems = (_algTreeData.tree || []).map(r => {
+    const searchText = (r.name + " " + (r.children || []).map(c => c.name).join(" ")).toLowerCase();
+    const visible = !_algSearch.trim() || searchText.includes(_algSearch.trim().toLowerCase());
+    return `<button class="alg-root-item ${r.name === _algActiveRoot ? "active" : ""}" data-name="${esc(r.name)}" data-search="${esc(searchText)}" type="button" style="${visible ? "" : "display:none"}">
+      <span class="alg-root-name">${esc(r.name)}</span>
+      <span class="alg-root-count">${(r.children || []).length}</span>
+      ${existing.has(r.name) ? '<span class="alg-added">已加入</span>' : ""}
+    </button>`;
+  }).join("");
+
+  box.innerHTML = `
+    <div class="alg-tree-toolbar">
+      <input id="algSearch" class="note-search" placeholder="搜索大类或算法名…" value="${esc(_algSearch)}" style="max-width:260px;margin:0" />
+      <span id="algSelectedCount" class="alg-selected-count">已选 ${_algSelected.size} 项</span>
+      <button class="mini" id="algClearSelected" type="button">清空选择</button>
+      <button class="mini primary" id="algAddSelected" type="button">加入我的分类</button>
+      <span class="hint">左侧选大类，右侧勾选算法；已加入的会变灰并禁用。</span>
+    </div>
+    <div class="alg-picker">
+      <div class="alg-picker-side">
+        <div class="alg-picker-side-title">洛谷官方大类 · ${(_algTreeData.tree || []).length}</div>
+        <div class="alg-root-list">${rootItems}</div>
+      </div>
+      <div class="alg-picker-main" id="algMainBody"></div>
+    </div>
+    <div class="alg-custom">
+      <label>没有合适的？自建分类节点：</label>
+      <input id="algCustomName" class="note-search" placeholder="输入自定义分类名" style="max-width:260px;margin:0" />
+      <button class="mini" id="algCustomAdd" type="button">＋ 自建节点</button>
+    </div>`;
+
+  box.querySelectorAll(".alg-root-item").forEach(btn => btn.addEventListener("click", () => {
+    _algActiveRoot = btn.dataset.name;
+    box.querySelectorAll(".alg-root-item").forEach(x => x.classList.remove("active"));
+    btn.classList.add("active");
+    algRenderDetail();
+  }));
+  $("#algSearch").addEventListener("input", (e) => {
+    _algSearch = e.target.value.trim().toLowerCase();
+    box.querySelectorAll(".alg-root-item").forEach(el => {
+      el.style.display = !_algSearch || el.dataset.search.includes(_algSearch) ? "" : "none";
+    });
+    algRenderDetail();
+  });
+  $("#algClearSelected").addEventListener("click", () => {
+    _algSelected.clear();
+    algUpdateSelectedCount();
+    algRenderDetail();
+  });
+  $("#algAddSelected").addEventListener("click", addSelectedAlgorithms);
+  $("#algCustomAdd").addEventListener("click", async () => {
+    const name = $("#algCustomName").value.trim();
+    if (!name) { toast("请输入分类名"); return; }
+    const data = await api("/api/student/question-notes/categories", {
+      method: "POST", body: JSON.stringify({ name, icon: "🔖", color: "#8b5cf6" }),
+    });
+    if (!data.ok) { toast(data.detail || "添加失败"); return; }
+    toast("已自建分类：" + name);
+    $("#algCustomName").value = "";
+    await loadNotes();
+  });
+  algRenderDetail();
+}
+
+async function addSelectedAlgorithms() {
+  const names = Array.from(_algSelected);
+  if (!names.length) { toast("请先勾选算法节点"); return; }
+  const data = await api("/api/student/question-notes/categories/batch", {
+    method: "POST", body: JSON.stringify({ names, icon: "📘", color: "#3b82f6" }),
+  });
+  if (!data.ok) { toast(data.detail || "添加失败"); return; }
+  toast(data.added ? `已加入 ${data.added} 个分类` : "所选分类都已存在");
+  _algSelected.clear();
+  await loadNotes();
+}
+
+async function addWholeAlgorithmRoot(name) {
+  const data = await api("/api/student/question-notes/categories/batch", {
+    method: "POST", body: JSON.stringify({ names: [name], icon: "📘", color: "#3b82f6" }),
+  });
+  if (!data.ok) { toast(data.detail || "添加失败"); return; }
+  toast(data.added ? `已加入整个大类：${name}` : `「${name}」已存在`);
+  _algSelected.delete(name);
+  await loadNotes();
+}
+
+function renderNoteTemplates() {
+  const box = $("#noteTemplates");
+  const templates = _notesData?.templates || [];
+  if (!templates.length) { box.classList.add("hidden"); return; }
+  const grouped = {};
+  for (const t of templates) {
+    const g = t.group || "基础算法类";
+    if (!grouped[g]) grouped[g] = [];
+    grouped[g].push(t);
+  }
+  const order = ["语法类", "基础数据结构类", "基础算法类"];
+  const groups = [
+    ...order.filter(g => grouped[g]),
+    ...Object.keys(grouped).filter(g => !order.includes(g)),
+  ];
+  box.innerHTML = `
+    <div class="hint">预设分类：点标签即可添加；已添加的标签会变灰，不能重复添加。也可点上方「一键添加所有分类」。</div>
+    ${groups.map(g => `
+      <div class="note-template-group">
+        <div class="note-template-group-title">${esc(g)}</div>
+        <div class="note-template-chips">
+          ${grouped[g].map(t => `<button class="note-chip ${t.enabled ? "added" : ""}" style="--chip:${esc(t.color)}" data-name="${esc(t.name)}" type="button" ${t.enabled ? "disabled" : ""} title="${t.enabled ? "已添加" : "点击添加"}">${esc(t.icon)} ${esc(t.name)}</button>`).join("")}
+        </div>
+      </div>`).join("")}`;
+  box.querySelectorAll(".note-chip:not(.added)").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const name = btn.dataset.name;
+      btn.disabled = true;
+      const data = await api("/api/student/question-notes/categories/template", {
+        method: "POST", body: JSON.stringify({ name }),
+      });
+      if (!data.ok) {
+        btn.disabled = false;
+        toast(data.detail || "添加失败");
+        return;
+      }
+      toast(`已添加「${name}」`);
+      await loadNotes();
+    });
+  });
+  box.classList.remove("hidden");
+}
+
+function renderNoteCategories() {
+  const cats = _notesData?.categories || [];
+  const archives = _notesData?.archives || [];
+  const countOf = (cid) => archives.filter(a => a.category_ids.includes(cid)).length;
+  let html = `<button class="note-cat-item ${_noteCatFilter === 0 ? "active" : ""}" data-cat="0">
+      <span>📚</span><span class="note-cat-name">全部题目</span><span class="note-cat-count">${archives.length}</span></button>`;
+  for (const c of cats) {
+    html += `<button class="note-cat-item ${_noteCatFilter === c.id ? "active" : ""}" data-cat="${c.id}">
+      <span style="color:${esc(c.color)}">${esc(c.icon)}</span>
+      <span class="note-cat-name">${esc(c.name)}</span>
+      <span class="note-cat-count">${countOf(c.id)}</span></button>`;
+  }
+  if (!cats.length) {
+    html += `<div class="hint" style="padding:10px">还没有分类。点上方「一键添加所有分类」或「管理分类」新建。</div>`;
+  }
+  const box = $("#noteCatList");
+  box.innerHTML = html;
+  box.querySelectorAll(".note-cat-item").forEach(b => {
+    b.addEventListener("click", () => { _noteCatFilter = Number(b.dataset.cat); renderNoteCategories(); renderNoteArchives(); });
+  });
+  const active = cats.find(c => c.id === _noteCatFilter);
+  $("#noteCatTitle").textContent = active ? `${active.icon} ${active.name}` : "全部题目";
+}
+
+function renderNoteArchives() {
+  const cats = _notesData?.categories || [];
+  const catName = (id) => cats.find(c => c.id === id);
+  let list = (_notesData?.archives || []).filter(a =>
+    _noteCatFilter === 0 || a.category_ids.includes(_noteCatFilter)
+  );
+  const q = _noteSearch.trim().toLowerCase();
+  if (q) {
+    list = list.filter(a =>
+      a.pid.toLowerCase().includes(q) ||
+      (a.title || "").toLowerCase().includes(q) ||
+      (a.note || "").toLowerCase().includes(q)
+    );
+  }
+  const box = $("#noteArchiveList");
+  if (!list.length) {
+    box.innerHTML = `<div class="hint" style="padding:20px;text-align:center">${
+      (_notesData?.archives || []).length ? "没有符合条件的题目" : "还没有归档题目，点「添加题目」开始建立你的知识库"
+    }</div>`;
+    return;
+  }
+  box.innerHTML = list.map(a => {
+    const tags = a.category_ids.map(cid => catName(cid)).filter(Boolean).map(c =>
+      `<span class="note-tag" style="--chip:${esc(c.color)}">${esc(c.icon)} ${esc(c.name)}</span>`
+    ).join("");
+    return `<div class="note-archive-card">
+      <div class="note-arc-head">
+        <a class="note-arc-pid" href="https://www.luogu.com.cn/problem/${encodeURIComponent(a.pid)}" target="_blank" rel="noopener">${esc(a.pid)}</a>
+        ${a.title ? `<span class="note-arc-title">${esc(a.title)}</span>` : ""}
+        <span class="note-arc-badge" style="background:${esc(a.color || '#94a3b8')}">${esc(a.band || '未知')}</span>
+        <span class="note-arc-actions">
+          <button class="mini" data-tags="${a.id}" type="button">🏷 标签</button>
+          <button class="mini" data-edit="${a.id}" type="button">✎ 编辑</button>
+          <button class="mini danger" data-del="${a.id}" type="button">删除</button>
+        </span>
+      </div>
+      <div class="note-arc-note">${a.note ? esc(a.note) : '<span class="hint">（还没有写感受）</span>'}</div>
+      <div class="note-arc-tags">${tags || '<span class="hint">未分类</span>'}</div>
+    </div>`;
+  }).join("");
+  box.querySelectorAll("[data-tags]").forEach(b => b.addEventListener("click", () => openArchiveTagsModal(Number(b.dataset.tags))));
+  box.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => openNoteModal("edit", Number(b.dataset.edit))));
+  box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => deleteNoteArchive(Number(b.dataset.del))));
+}
+
+async function loadNotePickList() {
+  const qs = new URLSearchParams({
+    prefix: _notePickPrefix, page: String(_notePickPage),
+    page_size: "30", keyword: _notePickKeyword,
+  });
+  const data = await api("/api/student/question-notes/available?" + qs.toString());
+  if (!data.ok) { $("#notePickList").innerHTML = '<div class="hint">加载失败</div>'; return; }
+  _notePickPage = data.page;
+  const list = $("#notePickList");
+  if (!data.items.length) {
+    list.innerHTML = '<div class="hint" style="padding:16px;text-align:center">该分类下没有符合条件的题目</div>';
+  } else {
+    list.innerHTML = data.items.map(p => `
+      <div class="note-pick-row ${_notePickPid === p.pid ? 'selected' : ''}" data-pid="${esc(p.pid)}">
+        <span class="note-pick-pid">${esc(p.pid)}</span>
+        <span class="note-pick-title">${p.title ? esc(p.title) : '<span class="hint">（无标题）</span>'}</span>
+        <span class="note-pick-badge" style="background:${esc(p.color || '#94a3b8')}">${esc(p.band || '未知')}</span>
+        <span class="note-pick-radio">${_notePickPid === p.pid ? '✓' : ''}</span>
+      </div>`).join("");
+    list.querySelectorAll(".note-pick-row").forEach(row => {
+      row.addEventListener("click", () => {
+        _notePickPid = row.dataset.pid;
+        list.querySelectorAll(".note-pick-row").forEach(r => {
+          const on = r.dataset.pid === _notePickPid;
+          r.classList.toggle("selected", on);
+          r.querySelector(".note-pick-radio").textContent = on ? "✓" : "";
+        });
+        $("#notePickedHint").textContent = "已选择：" + _notePickPid;
+      });
+    });
+  }
+  const gc = data.group_counts || {};
+  const counts = `P ${gc.P || 0} · B ${gc.B || 0} · 其他 ${gc.other || 0}`;
+  const pager = $("#notePickPager");
+  if (data.total_pages <= 1) {
+    pager.innerHTML = `<span class="hint">共 ${data.total} 道 · ${counts}</span>`;
+  } else {
+    const go = (p) => { _notePickPage = p; loadNotePickList(); };
+    pager.innerHTML = `共 ${data.total} 道 · ${counts} · 第 ${data.page}/${data.total_pages} 页
+      <button class="mini" data-p="1" ${data.page === 1 ? 'disabled' : ''}>首页</button>
+      <button class="mini" data-p="${data.page - 1}" ${data.page === 1 ? 'disabled' : ''}>上一页</button>
+      <button class="mini" data-p="${data.page + 1}" ${data.page === data.total_pages ? 'disabled' : ''}>下一页</button>
+      <button class="mini" data-p="${data.total_pages}" ${data.page === data.total_pages ? 'disabled' : ''}>末页</button>`;
+    pager.querySelectorAll("button[data-p]").forEach(b =>
+      b.addEventListener("click", () => go(Number(b.dataset.p))));
+  }
+  $("#notePickedHint").textContent = _notePickPid ? "已选择：" + _notePickPid : "未选择题目";
+}
+
+function noteCategoryOptions(cats, checkedIds = []) {
+  const checked = new Set((checkedIds || []).map(Number));
+  return cats.map(c => {
+    const color = /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || "")) ? c.color : "#3b82f6";
+    return `<label class="note-cat-check" style="--cat-color:${color}" title="${esc(c.name)}">
+      <input type="checkbox" class="note-cb-cat" value="${c.id}" ${checked.has(Number(c.id)) ? "checked" : ""} />
+      <span class="note-cat-icon">${esc(c.icon)}</span>
+      <span class="note-cat-name">${esc(c.name)}</span>
+    </label>`;
+  }).join("");
+}
+
+function openNoteModal(mode, id) {
+  _noteModalMode = mode;
+  _noteEditId = id;
+  $("#noteModalCancel").textContent = "取消";
+  const cats = (_notesData?.categories || []).filter(c => c.name !== "未分类");
+  const catOptions = noteCategoryOptions(cats)
+    || '<div class="hint">还没有算法分类，可点「一键添加所有分类」；不选标签会自动归入「未分类」</div>';
+
+  if (mode === "add") {
+    _notePickPrefix = "P";
+    _notePickPage = 1;
+    _notePickKeyword = "";
+    _notePickPid = null;
+    $("#noteModalTitle").textContent = "添加题目到分类";
+    $("#noteModalCard").classList.remove("note-modal-manage");
+    $("#noteModalCard").classList.add("note-modal-wide");
+    $("#noteModalBody").innerHTML = `
+      <div class="note-add-layout">
+        <div class="note-add-left">
+          <label>选择题目（仅你已做过的题，按题号分类，每页 30 道）</label>
+          <div class="note-pick-tabs">
+            <button class="mini pick-tab active" data-prefix="P" type="button">P 题库</button>
+            <button class="mini pick-tab" data-prefix="B" type="button">B 入门题</button>
+            <button class="mini pick-tab" data-prefix="other" type="button">其他 (U/T/A)</button>
+          </div>
+          <input id="notePidSearch" class="note-search" placeholder="搜索题号 / 标题…" />
+          <div id="notePickList" class="note-pick-list"></div>
+          <div id="notePickPager" class="note-pick-pager"></div>
+          <div class="note-picked-hint" id="notePickedHint">未选择题目</div>
+        </div>
+        <div class="note-add-right">
+          <label>算法标签 / 我的分类（可多选）</label>
+          <div class="note-cat-checks">${catOptions}</div>
+          <div class="hint">不选任何算法标签时，系统会自动打上「未分类」；勾选任意标签后自动移除「未分类」。没有合适的分类？可关闭弹窗后到「算法分类图」勾选加入。</div>
+          <label>做题感受</label>
+          <textarea id="noteText" class="note-textarea" placeholder="记下思路、坑点、易错处…"></textarea>
+        </div>
+      </div>`;
+    $$(".pick-tab").forEach(b => b.addEventListener("click", () => {
+      $$(".pick-tab").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      _notePickPrefix = b.dataset.prefix;
+      _notePickPage = 1;
+      loadNotePickList();
+    }));
+    $("#notePidSearch").addEventListener("input", (e) => {
+      _notePickKeyword = e.target.value.trim();
+      _notePickPage = 1;
+      loadNotePickList();
+    });
+    loadNotePickList();
+  } else {
+    const a = (_notesData?.archives || []).find(x => x.id === id);
+    if (!a) return;
+    $("#noteModalTitle").textContent = `编辑归档 · ${esc(a.pid)}`;
+    $("#noteModalCard").classList.remove("note-modal-wide");
+    $("#noteModalCard").classList.remove("note-modal-manage");
+    $("#noteModalBody").innerHTML = `
+      <div class="hint">题目：${esc(a.pid)}${a.title ? ' · ' + esc(a.title) : ''} · ${esc(a.band || '未知')}</div>
+      <div class="hint">未分类由系统自动维护：不选其他标签时自动打上，勾选任意算法标签后自动移除。</div>
+      <label>归类到（可多选）</label>
+      <div class="note-cat-checks">${noteCategoryOptions(cats, a.category_ids || []) || '<div class="hint">还没有算法分类</div>'}</div>
+      <label>做题感受</label>
+      <textarea id="noteText" class="note-textarea" placeholder="记下思路、坑点、易错处…">${esc(a.note)}</textarea>`;
+  }
+  $("#noteModal").classList.remove("hidden");
+}
+
+async function saveNoteModal() {
+  const note = ($("#noteText")?.value || "").trim();
+  const category_ids = $$(".note-cb-cat:checked").map(cb => Number(cb.value));
+  let data;
+  if (_noteModalMode === "add") {
+    const pid = _notePickPid;
+    if (!pid) { toast("请先从列表中选择一道题目"); return; }
+    data = await api("/api/student/question-notes/archives", {
+      method: "POST", body: JSON.stringify({ pid, category_ids, note }),
+    });
+  } else {
+    data = await api(`/api/student/question-notes/archives/${_noteEditId}`, {
+      method: "PUT", body: JSON.stringify({ category_ids, note }),
+    });
+  }
+  if (!data.ok) { toast(data.detail || data.message || "保存失败"); return; }
+  toast("已保存");
+  $("#noteModal").classList.add("hidden");
+  await loadNotes();
+}
+
+async function openArchiveTagsModal(id) {
+  _noteModalMode = "tags";
+  $("#noteModalCancel").textContent = "取消";
+  const a = (_notesData?.archives || []).find(x => x.id === id);
+  if (!a) return;
+  const cats = (_notesData?.categories || []).filter(c => c.name !== "未分类");
+  const selected = new Set((a.category_ids || []).map(Number));
+  const options = cats.map(c => {
+    const color = /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || "")) ? c.color : "#3b82f6";
+    return `<label class="note-cat-check" style="--cat-color:${color}" title="${esc(c.name)}">
+      <input type="checkbox" class="tag-cb-cat" value="${c.id}" ${selected.has(c.id) ? "checked" : ""} />
+      <span class="note-cat-icon">${esc(c.icon)}</span>
+      <span class="note-cat-name">${esc(c.name)}</span>
+    </label>`;
+  }).join("") || '<div class="hint">还没有算法标签，请先点「一键添加所有分类」或「管理分类」新建。</div>';
+
+  $("#noteModalTitle").textContent = `修改标签 · ${esc(a.pid)}`;
+  $("#noteModalCard").classList.remove("note-modal-wide");
+  $("#noteModalCard").classList.add("note-modal-manage");
+  $("#noteModalBody").innerHTML = `
+    <div class="tag-edit-hint">未分类由系统自动维护：不选任何算法标签时自动打上「未分类」；勾选任意算法标签后自动移除「未分类」；取消全部标签后自动回到「未分类」。</div>
+    <div id="tagAutoState" class="tag-auto-state"></div>
+    <label>算法标签（可多选）</label>
+    <div class="note-cat-checks">${options}</div>
+    <div class="modal-actions"><button class="mini primary" id="tagSave" type="button">保存标签</button></div>`;
+  $("#noteModal").classList.remove("hidden");
+  $("#noteModalSave").classList.add("hidden");
+
+  const updateAuto = () => {
+    const any = $$(".tag-cb-cat:checked").length > 0;
+    $("#tagAutoState").innerHTML = any
+      ? '<span class="note-tag">🏷 将移除「未分类」</span>'
+      : '<span class="note-tag">📥 未分类（自动）</span>';
+  };
+  $$(".tag-cb-cat").forEach(cb => cb.addEventListener("change", updateAuto));
+  updateAuto();
+
+  $("#tagSave").addEventListener("click", async () => {
+    const category_ids = $$(".tag-cb-cat:checked").map(cb => Number(cb.value));
+    const data = await api(`/api/student/question-notes/archives/${a.id}`, {
+      method: "PUT", body: JSON.stringify({ category_ids, note: a.note || "" }),
+    });
+    if (!data.ok) { toast(data.detail || "保存失败"); return; }
+    toast("标签已更新");
+    $("#noteModal").classList.add("hidden");
+    $("#noteModalSave").classList.remove("hidden");
+    await loadNotes();
+  });
+}
+
+async function deleteNoteArchive(id) {
+  if (!confirm("确定删除这条归档吗？做题感受也会一起删除。")) return;
+  const data = await api(`/api/student/question-notes/archives/${id}`, { method: "DELETE" });
+  if (!data.ok) { toast(data.detail || "删除失败"); return; }
+  toast("已删除");
+  await loadNotes();
+}
+
+async function openManageCats() {
+  _noteModalMode = "manage";
+  $("#noteModalCancel").textContent = "关闭";
+  const cats = _notesData?.categories || [];
+  const archives = _notesData?.archives || [];
+  const countOf = (id) => archives.filter(a => (a.category_ids || []).includes(id)).length;
+  const deletableCount = cats.filter(c => c.name !== "未分类").length;
+
+  let html = `
+    <div class="note-manage-topbar">
+      <button class="mini danger" id="mceDeleteAll" type="button" ${deletableCount ? "" : "disabled"}>一键删除全部分类（保留「未分类」）</button>
+      <span class="hint-inline">当前可删除 ${deletableCount} 个分类，题目和感受会全部保留</span>
+    </div>
+    <div class="note-manage-warning">
+      <strong>删除前请慎重：</strong>已归档题目和做题感受不会丢失；删除分类后，该分类下的题目会自动移入默认分类「未分类」。
+      如果只是想换个说法，请用「改名」按钮，不必删除。
+    </div>
+    <div class="note-manage-grid">`;
+  for (const c of cats) {
+    const isDefault = c.name === "未分类";
+    const count = countOf(c.id);
+    html += `<div class="note-cat-edit-row ${isDefault ? "is-default" : ""}">
+      <input class="mce-icon" data-id="${c.id}" value="${esc(c.icon)}" title="图标" ${isDefault ? "disabled" : ""} />
+      <span class="mce-name" title="${esc(c.name)}">${esc(c.name)}</span>
+      <input class="mce-color" data-id="${c.id}" type="color" value="${esc(c.color)}" title="颜色" ${isDefault ? "disabled" : ""} />
+      ${isDefault
+        ? '<span class="note-default-tag">默认分类</span>'
+        : `<div class="mce-actions">
+            <button class="mini mce-rename" data-id="${c.id}" data-name="${esc(c.name)}" type="button">改名</button>
+            <button class="mini danger mce-del" data-id="${c.id}" data-name="${esc(c.name)}" data-count="${count}" type="button">删除</button>
+          </div>`}
+      <div class="mce-count">已归档 ${count} 题${isDefault ? " · 其他分类删除后题目会移入这里" : ""}</div>
+    </div>`;
+  }
+  html += `<div class="note-cat-edit-row new">
+    <input class="mce-new-icon" value="📁" title="图标" placeholder="📁" />
+    <input class="mce-new-name" value="" title="分类名" placeholder="新分类名" />
+    <input class="mce-new-color" type="color" value="#3b82f6" title="颜色" />
+    <button class="mini primary" id="mceAdd" type="button">＋ 新建</button>
+    <div class="mce-count" style="grid-column:1/-1">图标和颜色修改后自动保存；名称请用每行「改名」按钮</div>
+  </div></div>`;
+
+  $("#noteModalTitle").textContent = "管理分类";
+  $("#noteModalCard").classList.remove("note-modal-wide");
+  $("#noteModalCard").classList.add("note-modal-manage");
+  $("#noteModalBody").innerHTML = html;
+  $("#noteModal").classList.remove("hidden");
+  $("#noteModalSave").classList.add("hidden");
+
+  $("#mceDeleteAll")?.addEventListener("click", async () => {
+    if (!deletableCount) return;
+    const msg = `确定一键删除除「未分类」外的 ${deletableCount} 个分类吗？\n\n` +
+      `所有已归档题目和做题感受都会保留，并移入「未分类」。\n\n` +
+      `此操作不可撤销。建议先确认没有误删需要的分类。`;
+    if (!confirm(msg)) return;
+    const data = await api("/api/student/question-notes/categories/delete-all", { method: "POST" });
+    if (!data.ok) { toast(data.detail || "删除失败"); return; }
+    _noteCatFilter = 0;
+    toast(`已删除 ${data.deleted} 个分类，${data.moved} 道题已移入「未分类」`);
+    await loadNotes();
+    await openManageCats();
+  });
+
+  $("#mceAdd").addEventListener("click", async () => {
+    const name = $(".mce-new-name").value.trim();
+    if (!name) { toast("请输入分类名"); return; }
+    const data = await api("/api/student/question-notes/categories", {
+      method: "POST", body: JSON.stringify({
+        name, icon: $(".mce-new-icon").value.trim() || "📁", color: $(".mce-new-color").value,
+      }),
+    });
+    if (!data.ok) { toast(data.detail || "新建失败"); return; }
+    toast("已新建");
+    await loadNotes();
+    await openManageCats();
+  });
+
+  $$(".mce-rename").forEach(b => b.addEventListener("click", async () => {
+    const oldName = b.dataset.name || "";
+    const input = prompt("修改分类名", oldName);
+    if (input === null) return;
+    const name = input.trim();
+    if (!name) { toast("分类名不能为空"); return; }
+    if (name === "未分类") { toast("「未分类」是默认分类，不能作为分类名"); return; }
+    const row = b.closest(".note-cat-edit-row");
+    const body = {
+      name,
+      icon: row.querySelector(".mce-icon").value.trim() || "📁",
+      color: row.querySelector(".mce-color").value,
+      sort_order: 0,
+    };
+    const data = await api(`/api/student/question-notes/categories/${b.dataset.id}`, {
+      method: "PUT", body: JSON.stringify(body),
+    });
+    if (!data.ok) { toast(data.detail || "改名失败"); return; }
+    toast("已改名");
+    await loadNotes();
+    await openManageCats();
+  }));
+
+  $$(".mce-del").forEach(b => b.addEventListener("click", async () => {
+    const name = b.dataset.name || "该分类";
+    const count = Number(b.dataset.count || 0);
+    const msg = `确定删除分类「${name}」吗？\n\n` +
+      `该分类下 ${count} 道已归档题目会自动移入「未分类」，你写的题目感受不会丢失。\n\n` +
+      `删除不可撤销。如果只是想换个说法，请用「改名」按钮。`;
+    if (!confirm(msg)) return;
+    const data = await api(`/api/student/question-notes/categories/${b.dataset.id}`, { method: "DELETE" });
+    if (!data.ok) { toast(data.detail || "删除失败"); return; }
+    if (_noteCatFilter === Number(b.dataset.id)) _noteCatFilter = 0;
+    toast(`已删除，${data.moved || 0} 道题已移入「未分类」`);
+    await loadNotes();
+    await openManageCats();
+  }));
+
+  // 图标/颜色：失焦即保存；名称走明确的「改名」按钮
+  $$(".mce-icon, .mce-color").forEach(inp => {
+    inp.addEventListener("change", async () => {
+      if (inp.disabled) return;
+      const id = inp.dataset.id;
+      const row = inp.closest(".note-cat-edit-row");
+      const body = {
+        name: row.querySelector(".mce-name").textContent.trim() || "未命名",
+        icon: row.querySelector(".mce-icon").value.trim() || "📁",
+        color: row.querySelector(".mce-color").value,
+        sort_order: 0,
+      };
+      const data = await api(`/api/student/question-notes/categories/${id}`, {
+        method: "PUT", body: JSON.stringify(body),
+      });
+      if (!data.ok) { toast(data.detail || "修改失败"); return; }
+      await loadNotes();
+      await openManageCats();
+    });
+  });
+}
+
+function bindNotes() {
+  $("#noteAddBtn")?.addEventListener("click", () => openNoteModal("add"));
+  $("#noteAlgTreeToggle")?.addEventListener("click", () => {
+    _algTreeOpen = !_algTreeOpen;
+    const box = $("#noteAlgTree");
+    box.classList.toggle("hidden", !_algTreeOpen);
+    $("#noteAlgTreeToggle").textContent = (_algTreeOpen ? "▾" : "▸") + " 从洛谷官方算法分类图添加分类";
+    if (_algTreeOpen) renderAlgTree();
+  });
+  $("#noteInitTemplates")?.addEventListener("click", async () => {
+    const data = await api("/api/student/question-notes/categories/init", { method: "POST" });
+    if (!data.ok) { toast(data.detail || "操作失败"); return; }
+    toast(data.added ? `已添加 ${data.added} 个分类` : "所有分类都已存在");
+    await loadNotes();
+  });
+  $("#noteManageCats")?.addEventListener("click", openManageCats);
+  $("#noteSearch")?.addEventListener("input", (e) => { _noteSearch = e.target.value; renderNoteArchives(); });
+  $("#noteModalCancel")?.addEventListener("click", () => {
+    $("#noteModal").classList.add("hidden");
+    $("#noteModalSave").classList.remove("hidden");
+  });
+  $("#noteModalSave")?.addEventListener("click", () => {
+    if (_noteModalMode === "manage") return;
+    saveNoteModal();
+  });
+}
+
 async function init() {
   ME = await api("/api/student/me");
   if (!ME.ok) return;
@@ -891,6 +1578,7 @@ async function init() {
   resetAwardForm();
   loadAwards();
   $$("#studentNav .nav-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+  bindNotes();
   showTab("info");
   CURRENT_MONTH = currentMonth();
   loadProfile();

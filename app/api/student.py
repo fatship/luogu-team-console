@@ -18,19 +18,23 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import async_session
-from ..luogu.client import LuoguClient
 from ..models import (
     Award,
     LuoguContestAward,
     Member,
     Problem,
+    ProblemArchive,
+    ProblemCategory,
+    ProblemCategoryLink,
     Student,
     StudentAccount,
     Submission,
 )
+from ..services import algorithm_tree as algorithm_tree_service
 from ..services import awards as award_service
 from ..services import auth as auth_service
 from ..services import content_score as content_score_service
+from ..services import luogu_credentials as credential_service
 from ..services import luogu_contests as luogu_contest_service
 from ..services import profile as profile_service
 from ..services.clock import CHINA_TZ, to_china
@@ -42,6 +46,69 @@ COOKIE_NAME = "student_session"
 _FAILED: dict[str, list[float]] = defaultdict(list)
 _MAX_FAILURES = 5
 _WINDOW = 300
+
+# 题目分类预置模板：学生可一键启用，之后改名/改色/删除均可。
+UNCATEGORIZED_NAME = "未分类"
+
+CATEGORY_TEMPLATES = [
+    # 语法类（参考洛谷题单 #100 ~ #105）
+    {"name": "顺序结构", "icon": "➡️", "color": "#64748b", "group": "语法类"},
+    {"name": "分支结构", "icon": "🌿", "color": "#16a34a", "group": "语法类"},
+    {"name": "循环结构", "icon": "🔄", "color": "#9333ea", "group": "语法类"},
+    {"name": "数组", "icon": "▦", "color": "#0284c7", "group": "语法类"},
+    {"name": "多维数组", "icon": "🔲", "color": "#0369a1", "group": "语法类"},
+    {"name": "字符串", "icon": "🔤", "color": "#ec4899", "group": "语法类"},
+    {"name": "函数", "icon": "🧩", "color": "#0ea5e9", "group": "语法类"},
+    {"name": "结构体", "icon": "🏗️", "color": "#0284c7", "group": "语法类"},
+    # 基础算法类（参考洛谷题单 #106 ~ #117、#200 ~ #225）
+    {"name": "模拟算法", "icon": "🧮", "color": "#ea580c", "group": "基础算法类"},
+    {"name": "高精度算法", "icon": "🔢", "color": "#dc2626", "group": "基础算法类"},
+    {"name": "排序", "icon": "🔀", "color": "#0891b2", "group": "基础算法类"},
+    {"name": "暴力枚举", "icon": "💥", "color": "#f97316", "group": "基础算法类"},
+    {"name": "递推算法", "icon": "🔁", "color": "#3b82f6", "group": "基础算法类"},
+    {"name": "递归算法", "icon": "↩️", "color": "#4f46e5", "group": "基础算法类"},
+    {"name": "贪心", "icon": "🎯", "color": "#059669", "group": "基础算法类"},
+    {"name": "二分查找与二分答案", "icon": "✂️", "color": "#0d9488", "group": "基础算法类"},
+    {"name": "搜索", "icon": "🔍", "color": "#4f46e5", "group": "基础算法类"},
+    {"name": "深度优先搜索", "icon": "🧭", "color": "#4f46e5", "group": "基础算法类"},
+    {"name": "广度优先搜索", "icon": "🌊", "color": "#0891b2", "group": "基础算法类"},
+    {"name": "搜索与回溯", "icon": "↩️", "color": "#7c3aed", "group": "基础算法类"},
+    {"name": "线性表", "icon": "📋", "color": "#64748b", "group": "基础数据结构类"},
+    {"name": "动态数组", "icon": "🔄", "color": "#0ea5e9", "group": "基础数据结构类"},
+    {"name": "栈", "icon": "📚", "color": "#dc2626", "group": "基础数据结构类"},
+    {"name": "队列", "icon": "🚶", "color": "#0891b2", "group": "基础数据结构类"},
+    {"name": "优先队列", "icon": "⭐", "color": "#d97706", "group": "基础数据结构类"},
+    {"name": "二叉树", "icon": "🌳", "color": "#15803d", "group": "基础数据结构类"},
+    {"name": "集合", "icon": "🧺", "color": "#ca8a04", "group": "基础数据结构类"},
+    {"name": "基础图结构", "icon": "🕸️", "color": "#7c3aed", "group": "基础数据结构类"},
+    {"name": "基础数学问题", "icon": "🔢", "color": "#d97706", "group": "基础算法类"},
+    {"name": "前缀和", "icon": "➕", "color": "#2563eb", "group": "基础数据结构类"},
+    {"name": "差分", "icon": "➖", "color": "#0891b2", "group": "基础数据结构类"},
+    {"name": "离散化", "icon": "🔀", "color": "#6366f1", "group": "基础算法类"},
+    {"name": "常见优化技巧", "icon": "⚡", "color": "#eab308", "group": "基础算法类"},
+    {"name": "分治算法", "icon": "✂️", "color": "#6366f1", "group": "基础算法类"},
+    {"name": "倍增算法", "icon": "⚡", "color": "#7c3aed", "group": "基础数据结构类"},
+    {"name": "高级字符串算法", "icon": "🔤", "color": "#db2777", "group": "基础算法类"},
+    {"name": "进阶搜索", "icon": "🔎", "color": "#4338ca", "group": "基础算法类"},
+    {"name": "二叉堆", "icon": "🌲", "color": "#0f766e", "group": "基础数据结构类"},
+    {"name": "树状数组", "icon": "📊", "color": "#0d9488", "group": "基础数据结构类"},
+    {"name": "线段树", "icon": "📈", "color": "#0d9488", "group": "基础数据结构类"},
+    {"name": "基础树形结构", "icon": "🌳", "color": "#166534", "group": "基础数据结构类"},
+    {"name": "最短路", "icon": "🛣️", "color": "#2563eb", "group": "基础算法类"},
+    {"name": "最小生成树", "icon": "🌐", "color": "#7c3aed", "group": "基础算法类"},
+    {"name": "连通性问题", "icon": "🔗", "color": "#9333ea", "group": "基础算法类"},
+    {"name": "基础动态规划", "icon": "🧠", "color": "#3b82f6", "group": "基础算法类"},
+    {"name": "线性状态动态规划", "icon": "🧠", "color": "#2563eb", "group": "基础算法类"},
+    {"name": "区间与环形动态规划", "icon": "🔄", "color": "#4f46e5", "group": "基础算法类"},
+    {"name": "树与图上的动态规划", "icon": "🌳", "color": "#15803d", "group": "基础算法类"},
+    {"name": "状态压缩动态规划", "icon": "🗜️", "color": "#7c3aed", "group": "基础算法类"},
+    {"name": "进阶数论", "icon": "➗", "color": "#d97706", "group": "基础算法类"},
+    {"name": "组合数学与计数", "icon": "🔢", "color": "#ca8a04", "group": "基础算法类"},
+    {"name": "概率与统计", "icon": "🎲", "color": "#eab308", "group": "基础算法类"},
+    {"name": "基础线性代数", "icon": "➗", "color": "#64748b", "group": "基础算法类"},
+    {"name": "线段树的进阶用法", "icon": "📈", "color": "#0f766e", "group": "基础算法类"},
+    {"name": "动态规划的设计与优化", "icon": "🧠", "color": "#1d4ed8", "group": "基础算法类"},
+]
 
 
 class StudentLoginIn(BaseModel):
@@ -454,7 +521,9 @@ async def fetch_completed_difficulty(
     ]
     fetched = 0
     if missing:
-        client = LuoguClient()
+        client = await credential_service.client_for_student(
+            session, int(student.luogu_uid or 0)
+        )
         try:
             for pid in missing:
                 try:
@@ -823,7 +892,7 @@ async def sync_luogu_contests(
     _LAST_LUOGU_SYNC[uid] = now
     months = max(0, min(36, months))
     scope = scope if scope in luogu_contest_service.SCOPE_LABEL else ""
-    client = LuoguClient()
+    client = await credential_service.client_for_student(session, uid)
     try:
         result = await luogu_contest_service.sync_student_luogu_contests(
             client, session, student, months=months, scope=scope
@@ -831,3 +900,697 @@ async def sync_luogu_contests(
     finally:
         await client.close()
     return {"ok": True, **result}
+
+
+# ================================================================
+# 题目分类（学生个人题目知识库）
+# ================================================================
+
+
+class CategoryIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    icon: str = "📁"
+    color: str = "#3b82f6"
+    sort_order: int = 0
+
+
+class TemplateAddIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class ArchiveIn(BaseModel):
+    pid: str = Field(min_length=1, max_length=30)
+    category_ids: list[int] = []
+    note: str = ""
+
+
+class ArchiveUpdateIn(BaseModel):
+    """编辑归档：题目不可改，只更新分类与感受。"""
+    category_ids: list[int] = []
+    note: str = ""
+
+
+async def _available_problems(
+    session: AsyncSession, uid: int, student: Student
+) -> list[dict]:
+    """该 uid 全部档案里已完成的题（按 pid 去重），按完成时间倒序。"""
+    all_members = (
+        await session.scalars(
+            select(Member.id).where(
+                Member.luogu_uid == uid,
+                Member.left_team.is_(False),
+                Member.graduated.is_(False),
+            )
+        )
+    ).all()
+    mids = list(all_members) or [student.member_id]
+    sub_rows = (
+        await session.execute(
+            select(Submission.pid, Submission.submit_time)
+            .where(
+                Submission.member_id.in_(mids),
+                Submission.pid != "",
+                (Submission.score >= 100) | (Submission.status == 12),
+            )
+        )
+    ).all()
+    best_time: dict[str, datetime] = {}
+    for pid, t in sub_rows:
+        if t and (pid not in best_time or t < best_time[pid]):
+            best_time[pid] = t
+    problems = {}
+    if best_time:
+        problems = {
+            p.pid: p
+            for p in (
+                await session.scalars(select(Problem).where(Problem.pid.in_(list(best_time))))
+            ).all()
+        }
+    out = []
+    for pid, t in sorted(best_time.items(), key=lambda kv: -(kv[1].timestamp() if kv[1] else 0)):
+        p = problems.get(pid)
+        d = p.difficulty if p else None
+        prefix = pid[0].upper() if pid else "?"
+        out.append({
+            "pid": pid,
+            "prefix": prefix,
+            "title": p.title if p else "",
+            "difficulty": d,
+            "band": profile_service.difficulty_band(d),
+            "color": profile_service.difficulty_color(d),
+            "solved_at": t.isoformat() if t else None,
+        })
+    return out
+
+
+def _prefix_group(prefix: str) -> str:
+    """题目前缀分组：P=标准题库, B=入门题库, 其余归 other。"""
+    if prefix == "P":
+        return "P"
+    if prefix == "B":
+        return "B"
+    return "other"
+
+
+async def _archives_with_categories(
+    session: AsyncSession, uid: int
+) -> list[dict]:
+    """取该 uid 的全部归档，附带各自分类 id 列表，按更新时间倒序。"""
+    rows = (
+        await session.scalars(
+            select(ProblemArchive)
+            .where(ProblemArchive.luogu_uid == uid)
+            .order_by(ProblemArchive.updated_at.desc(), ProblemArchive.id.desc())
+        )
+    ).all()
+    links = (
+        await session.execute(
+            select(ProblemCategoryLink.archive_id, ProblemCategoryLink.category_id)
+            .where(
+                ProblemCategoryLink.archive_id.in_([a.id for a in rows])
+            )
+        )
+    ).all() if rows else []
+    by_archive: dict[int, list[int]] = defaultdict(list)
+    for aid, cid in links:
+        by_archive[aid].append(cid)
+    return [
+        {
+            "id": a.id,
+            "pid": a.pid,
+            "title": a.title,
+            "difficulty": a.difficulty,
+            "band": profile_service.difficulty_band(a.difficulty),
+            "color": profile_service.difficulty_color(a.difficulty),
+            "note": a.note,
+            "category_ids": by_archive.get(a.id, []),
+            "solved_at": a.solved_at.isoformat() if a.solved_at else None,
+            "updated_at": a.updated_at.isoformat() if a.updated_at else None,
+        }
+        for a in rows
+    ]
+
+
+@router.get("/question-notes/available")
+async def question_available(
+    prefix: str = "P",
+    page: int = 1,
+    page_size: int = 30,
+    keyword: str = "",
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """可做归档的题目列表：按题目前缀分组、分页（每页最多 30）、可搜索。
+
+    prefix=P 标准题库 / B 入门题库 / other 其他(U/T/A/C)；page 从 1 起。
+    """
+    uid = await _uid_of(session, account)
+    if not uid:
+        return {"ok": True, "items": [], "total": 0, "page": 1, "total_pages": 0, "prefix": prefix}
+    student = await _student_of(session, account)
+    all_items = await _available_problems(session, uid, student)
+    group = _prefix_group(prefix)
+    items = [x for x in all_items if _prefix_group(x.get("prefix", "?")) == group]
+    kw = (keyword or "").strip().lower()
+    if kw:
+        items = [x for x in items if kw in x["pid"].lower() or kw in (x["title"] or "").lower()]
+    # 各组数量（供 Tab 显示）
+    group_counts = {
+        "P": sum(1 for x in all_items if _prefix_group(x.get("prefix", "?")) == "P"),
+        "B": sum(1 for x in all_items if _prefix_group(x.get("prefix", "?")) == "B"),
+        "other": sum(1 for x in all_items if _prefix_group(x.get("prefix", "?")) == "other"),
+    }
+    page = max(1, page)
+    page_size = max(1, min(30, page_size))  # 硬上限 30
+    total = len(items)
+    total_pages = (total + page_size - 1) // page_size
+    page = min(page, total_pages) if total_pages else 1
+    start = (page - 1) * page_size
+    return {
+        "ok": True,
+        "items": items[start:start + page_size],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "prefix": prefix,
+        "group_counts": group_counts,
+    }
+
+
+@router.get("/question-notes/algorithm-tree")
+async def question_algorithm_tree(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """洛谷官方算法分类树（两级）+ 该生已加入的分类名。
+
+    前端据此展示分类图：学生勾选节点加入自己的分类；已加入的节点会标记。
+    """
+    uid = await _uid_of(session, account)
+    existing = []
+    if uid:
+        existing = (await session.scalars(
+            select(ProblemCategory.name).where(ProblemCategory.luogu_uid == uid)
+        )).all()
+    return {
+        "ok": True,
+        "tree": algorithm_tree_service.algorithm_tree(),
+        "existing": existing,
+    }
+
+
+class BatchCategoriesIn(BaseModel):
+    names: list[str] = Field(default_factory=list)
+    icon: str = "📁"
+    color: str = "#3b82f6"
+
+
+@router.post("/question-notes/categories/batch")
+async def batch_create_categories(
+    payload: BatchCategoriesIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """从算法分类图批量加入分类：已存在的跳过，返回新增数量。"""
+    uid = await _uid_of(session, account)
+    if not uid:
+        raise HTTPException(status_code=400, detail="账号未绑定洛谷 uid")
+    names = [n.strip() for n in payload.names if n and n.strip()]
+    if not names:
+        return {"ok": True, "added": 0}
+    existing = set((await session.scalars(
+        select(ProblemCategory.name).where(
+            ProblemCategory.luogu_uid == uid,
+            ProblemCategory.name.in_(names),
+        )
+    )).all())
+    added = 0
+    for name in dict.fromkeys(names):  # 去重保序
+        if name in existing:
+            continue
+        session.add(ProblemCategory(
+            luogu_uid=uid, name=name, icon=payload.icon or "📁",
+            color=payload.color or "#3b82f6", sort_order=100 + added,
+            is_template=False,
+        ))
+        existing.add(name)
+        added += 1
+    await session.commit()
+    return {"ok": True, "added": added}
+
+
+async def _ensure_uncategorized(session: AsyncSession, uid: int) -> ProblemCategory:
+    """确保每个学生都有一个默认「未分类」，用于承接被删分类下的题目。"""
+    c = await session.scalar(
+        select(ProblemCategory).where(
+            ProblemCategory.luogu_uid == uid,
+            ProblemCategory.name == UNCATEGORIZED_NAME,
+        )
+    )
+    if c:
+        return c
+    c = ProblemCategory(
+        luogu_uid=uid, name=UNCATEGORIZED_NAME, icon="📥",
+        color="#94a3b8", sort_order=-1, is_template=False,
+    )
+    session.add(c)
+    await session.flush()
+    return c
+
+
+async def _normalize_archive_links(
+    session: AsyncSession, uid: int, fallback: ProblemCategory
+) -> None:
+    """自愈归档标签：无算法标签时自动「未分类」，有算法标签时移除「未分类」。"""
+    archive_ids = list((await session.scalars(
+        select(ProblemArchive.id).where(ProblemArchive.luogu_uid == uid)
+    )).all())
+    if not archive_ids:
+        return
+    links = (await session.scalars(
+        select(ProblemCategoryLink).where(
+            ProblemCategoryLink.archive_id.in_(archive_ids)
+        )
+    )).all()
+    by_archive: dict[int, list[ProblemCategoryLink]] = {}
+    for l in links:
+        by_archive.setdefault(l.archive_id, []).append(l)
+    for aid in archive_ids:
+        ls = by_archive.get(aid, [])
+        fallback_links = [l for l in ls if l.category_id == fallback.id]
+        other_links = [l for l in ls if l.category_id != fallback.id]
+        if other_links:
+            for l in fallback_links:
+                await session.delete(l)
+        else:
+            if not fallback_links:
+                session.add(ProblemCategoryLink(archive_id=aid, category_id=fallback.id))
+            elif len(fallback_links) > 1:
+                for l in fallback_links[1:]:
+                    await session.delete(l)
+    await session.flush()
+
+
+@router.get("/question-notes")
+async def question_notes(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """题目分类全量数据：分类、归档题目、可做归档的已完成题目。"""
+    uid = await _uid_of(session, account)
+    if not uid:
+        return {"ok": True, "categories": [], "archives": [], "available": [], "templates": CATEGORY_TEMPLATES}
+
+    fallback = await _ensure_uncategorized(session, uid)
+    await _normalize_archive_links(session, uid, fallback)
+    await session.commit()
+
+    cats = (
+        await session.scalars(
+            select(ProblemCategory)
+            .where(ProblemCategory.luogu_uid == uid)
+            .order_by(ProblemCategory.sort_order, ProblemCategory.id)
+        )
+    ).all()
+    category_out = [
+        {
+            "id": c.id,
+            "name": c.name,
+            "icon": c.icon,
+            "color": c.color,
+            "sort_order": c.sort_order,
+            "is_template": c.is_template,
+        }
+        for c in cats
+    ]
+    archives = await _archives_with_categories(session, uid)
+
+    # 可做归档的题目：该 uid 全部档案里已完成的题（按 pid 去重），关联标题/难度
+    student = await _student_of(session, account)
+    available = await _available_problems(session, uid, student)
+
+    enabled = {c["name"] for c in category_out}
+    templates = [
+        {**t, "enabled": t["name"] in enabled} for t in CATEGORY_TEMPLATES
+    ]
+    return {
+        "ok": True,
+        "categories": category_out,
+        "archives": archives,
+        "available": available,
+        "templates": templates,
+    }
+
+
+@router.post("/question-notes/categories/init")
+async def init_category_templates(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """一键启用尚未添加的预置模板分类。"""
+    uid = await _uid_of(session, account)
+    if not uid:
+        raise HTTPException(status_code=400, detail="账号未绑定洛谷 uid")
+    await _ensure_uncategorized(session, uid)
+    existing = set(
+        (await session.scalars(
+            select(ProblemCategory.name).where(ProblemCategory.luogu_uid == uid)
+        )).all()
+    )
+    added = 0
+    for i, t in enumerate(CATEGORY_TEMPLATES):
+        if t["name"] in existing:
+            continue
+        session.add(ProblemCategory(
+            luogu_uid=uid, name=t["name"], icon=t["icon"], color=t["color"],
+            sort_order=i, is_template=True,
+        ))
+        added += 1
+    await session.commit()
+    return {"ok": True, "added": added}
+
+
+@router.post("/question-notes/categories/template")
+async def add_template_category(
+    payload: TemplateAddIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """点击预设标签时，添加单个预设分类到当前学生。"""
+    uid = await _uid_of(session, account)
+    if not uid:
+        raise HTTPException(status_code=400, detail="账号未绑定洛谷 uid")
+    name = payload.name.strip()
+    tpl = next((x for x in CATEGORY_TEMPLATES if x["name"] == name), None)
+    if not tpl:
+        raise HTTPException(status_code=404, detail="预设分类不存在")
+    dup = await session.scalar(
+        select(ProblemCategory).where(
+            ProblemCategory.luogu_uid == uid, ProblemCategory.name == name
+        )
+    )
+    if dup:
+        return {"ok": True, "added": 0, "id": dup.id}
+    order = next(
+        (i for i, x in enumerate(CATEGORY_TEMPLATES) if x["name"] == name), 0
+    )
+    c = ProblemCategory(
+        luogu_uid=uid, name=tpl["name"], icon=tpl["icon"], color=tpl["color"],
+        sort_order=order, is_template=True,
+    )
+    session.add(c)
+    await session.commit()
+    return {"ok": True, "added": 1, "id": c.id}
+
+
+@router.post("/question-notes/categories")
+async def create_category(
+    payload: CategoryIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    uid = await _uid_of(session, account)
+    if not uid:
+        raise HTTPException(status_code=400, detail="账号未绑定洛谷 uid")
+    name = payload.name.strip()
+    dup = await session.scalar(
+        select(ProblemCategory).where(
+            ProblemCategory.luogu_uid == uid, ProblemCategory.name == name
+        )
+    )
+    if dup:
+        raise HTTPException(status_code=400, detail="分类名已存在")
+    c = ProblemCategory(
+        luogu_uid=uid, name=name, icon=payload.icon.strip() or "📁",
+        color=payload.color.strip() or "#3b82f6", sort_order=payload.sort_order,
+        is_template=False,
+    )
+    session.add(c)
+    await session.commit()
+    return {"ok": True, "id": c.id}
+
+
+@router.put("/question-notes/categories/{cid}")
+async def update_category(
+    cid: int,
+    payload: CategoryIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    uid = await _uid_of(session, account)
+    c = await session.scalar(
+        select(ProblemCategory).where(
+            ProblemCategory.id == cid, ProblemCategory.luogu_uid == uid
+        )
+    )
+    if not c:
+        raise HTTPException(status_code=404, detail="分类不存在")
+    if c.name == UNCATEGORIZED_NAME and payload.name.strip() != UNCATEGORIZED_NAME:
+        raise HTTPException(status_code=400, detail="默认分类「未分类」不能改名")
+    name = payload.name.strip()
+    dup = await session.scalar(
+        select(ProblemCategory).where(
+            ProblemCategory.luogu_uid == uid,
+            ProblemCategory.name == name,
+            ProblemCategory.id != cid,
+        )
+    )
+    if dup:
+        raise HTTPException(status_code=400, detail="分类名已存在")
+    c.name = name
+    c.icon = payload.icon.strip() or c.icon
+    c.color = payload.color.strip() or c.color
+    c.sort_order = payload.sort_order
+    c.is_template = False  # 改过即视为自定义
+    await session.commit()
+    return {"ok": True}
+
+
+async def _move_category_to_fallback(
+    session: AsyncSession, category: ProblemCategory, fallback: ProblemCategory
+) -> int:
+    """把某分类下的归档关联迁到默认分类，返回迁移条数。"""
+    links = (await session.scalars(
+        select(ProblemCategoryLink).where(
+            ProblemCategoryLink.category_id == category.id
+        )
+    )).all()
+    moved = 0
+    for l in links:
+        dup = await session.scalar(
+            select(ProblemCategoryLink).where(
+                ProblemCategoryLink.archive_id == l.archive_id,
+                ProblemCategoryLink.category_id == fallback.id,
+            )
+        )
+        if dup:
+            await session.delete(l)
+            continue
+        l.category_id = fallback.id
+        moved += 1
+    return moved
+
+
+@router.delete("/question-notes/categories/{cid}")
+async def delete_category(
+    cid: int,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    uid = await _uid_of(session, account)
+    c = await session.scalar(
+        select(ProblemCategory).where(
+            ProblemCategory.id == cid, ProblemCategory.luogu_uid == uid
+        )
+    )
+    if not c:
+        raise HTTPException(status_code=404, detail="分类不存在")
+    if c.name == UNCATEGORIZED_NAME:
+        raise HTTPException(status_code=400, detail="默认分类「未分类」不能删除")
+    fallback = await _ensure_uncategorized(session, uid)
+    moved = await _move_category_to_fallback(session, c, fallback)
+    await session.delete(c)
+    await session.commit()
+    return {"ok": True, "moved": moved, "fallback": fallback.name}
+
+
+@router.post("/question-notes/categories/delete-all")
+async def delete_all_categories(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """一键删除除默认「未分类」外的所有分类，归档题目与感受全部保留。"""
+    uid = await _uid_of(session, account)
+    fallback = await _ensure_uncategorized(session, uid)
+    cats = (await session.scalars(
+        select(ProblemCategory).where(
+            ProblemCategory.luogu_uid == uid,
+            ProblemCategory.name != UNCATEGORIZED_NAME,
+        )
+    )).all()
+    cat_ids = [c.id for c in cats]
+    all_links = []
+    if cat_ids:
+        all_links = (await session.scalars(
+            select(ProblemCategoryLink).where(
+                ProblemCategoryLink.category_id.in_(cat_ids)
+            )
+        )).all()
+
+    # 按归档题目汇总：同一题若属于多个待删分类，只在「未分类」保留一条关联。
+    by_archive: dict[int, list[ProblemCategoryLink]] = {}
+    for l in all_links:
+        by_archive.setdefault(l.archive_id, []).append(l)
+    already_in_fallback = set((await session.scalars(
+        select(ProblemCategoryLink.archive_id).where(
+            ProblemCategoryLink.category_id == fallback.id
+        )
+    )).all())
+
+    moved = 0
+    for archive_id, links in by_archive.items():
+        if archive_id in already_in_fallback:
+            for l in links:
+                await session.delete(l)
+            continue
+        first = links[0]
+        if first.category_id != fallback.id:
+            first.category_id = fallback.id
+            moved += 1
+        for l in links[1:]:
+            await session.delete(l)
+
+    for c in cats:
+        await session.delete(c)
+    await session.commit()
+    return {
+        "ok": True,
+        "deleted": len(cats),
+        "moved": moved,
+        "fallback": fallback.name,
+    }
+
+
+async def _sync_archive_links(
+    session: AsyncSession, archive_id: int, uid: int, category_ids: list[int]
+) -> None:
+    """校验分类归属并重建归档标签；「未分类」由系统自动维护。"""
+    fallback = await _ensure_uncategorized(session, uid)
+    valid = set()
+    if category_ids:
+        rows = (await session.scalars(
+            select(ProblemCategory.id).where(
+                ProblemCategory.id.in_(category_ids),
+                ProblemCategory.luogu_uid == uid,
+            )
+        )).all()
+        valid = set(rows)
+    valid.discard(fallback.id)  # 未分类不与其他标签共存
+    final_ids = valid if valid else {fallback.id}
+    old = (await session.scalars(
+        select(ProblemCategoryLink).where(ProblemCategoryLink.archive_id == archive_id)
+    )).all()
+    for l in old:
+        await session.delete(l)
+    # 先 flush 删除，避免同一 flush 里 DELETE 与 INSERT 顺序导致唯一约束冲突
+    if old:
+        await session.flush()
+    for cid in final_ids:
+        session.add(ProblemCategoryLink(archive_id=archive_id, category_id=cid))
+
+
+@router.post("/question-notes/archives")
+async def create_archive(
+    payload: ArchiveIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """归档一道题：记录做题感受并挂到若干分类。题目须为该生已完成的题。"""
+    uid = await _uid_of(session, account)
+    if not uid:
+        raise HTTPException(status_code=400, detail="账号未绑定洛谷 uid")
+    pid = payload.pid.strip()
+    exists = await session.scalar(
+        select(ProblemArchive).where(
+            ProblemArchive.luogu_uid == uid, ProblemArchive.pid == pid
+        )
+    )
+    if exists:
+        raise HTTPException(status_code=400, detail="这道题已归档，请直接编辑")
+    # 校验是否为已完成的题
+    student = await _student_of(session, account)
+    mids = list((await session.scalars(
+        select(Member.id).where(
+            Member.luogu_uid == uid,
+            Member.left_team.is_(False),
+            Member.graduated.is_(False),
+        )
+    )).all()) or [student.member_id]
+    sub = await session.scalar(
+        select(Submission).where(
+            Submission.member_id.in_(mids),
+            Submission.pid == pid,
+            (Submission.score >= 100) | (Submission.status == 12),
+        ).order_by(Submission.submit_time)
+    )
+    if not sub:
+        raise HTTPException(status_code=400, detail="只能归档你已经做过的题目")
+    p = await session.scalar(select(Problem).where(Problem.pid == pid))
+    a = ProblemArchive(
+        luogu_uid=uid, pid=pid,
+        title=p.title if p else "",
+        difficulty=p.difficulty if p else None,
+        note=payload.note.strip(),
+        solved_at=sub.submit_time,
+    )
+    session.add(a)
+    await session.flush()
+    await _sync_archive_links(session, a.id, uid, payload.category_ids)
+    await session.commit()
+    return {"ok": True, "id": a.id}
+
+
+@router.put("/question-notes/archives/{aid}")
+async def update_archive(
+    aid: int,
+    payload: ArchiveUpdateIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    uid = await _uid_of(session, account)
+    a = await session.scalar(
+        select(ProblemArchive).where(
+            ProblemArchive.id == aid, ProblemArchive.luogu_uid == uid
+        )
+    )
+    if not a:
+        raise HTTPException(status_code=404, detail="归档不存在")
+    a.note = payload.note.strip()
+    await _sync_archive_links(session, a.id, uid, payload.category_ids)
+    await session.commit()
+    return {"ok": True}
+
+
+@router.delete("/question-notes/archives/{aid}")
+async def delete_archive(
+    aid: int,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    uid = await _uid_of(session, account)
+    a = await session.scalar(
+        select(ProblemArchive).where(
+            ProblemArchive.id == aid, ProblemArchive.luogu_uid == uid
+        )
+    )
+    if not a:
+        raise HTTPException(status_code=404, detail="归档不存在")
+    links = (await session.scalars(
+        select(ProblemCategoryLink).where(ProblemCategoryLink.archive_id == aid)
+    )).all()
+    for l in links:
+        await session.delete(l)
+    await session.delete(a)
+    await session.commit()
+    return {"ok": True}

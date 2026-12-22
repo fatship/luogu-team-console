@@ -146,6 +146,31 @@ class LuoguClient:
         """列出我加入的团队。"""
         return self._unwrap(await self._get("/user/mine/team", lentille=True))
 
+    async def get_identity_and_managed_teams(self) -> tuple[dict, list[dict]]:
+        """获取当前登录账号身份与「有管理员权限」的团队清单。
+
+        /user/mine/team 的 item.type 含义：1 普通成员，2/3 管理员/创建者。
+        只有 type >= 2 的团队才允许被该账号的管理员绑定后纳入管理。
+        """
+        data = await self.get_my_teams()
+        user = (data or {}).get("user") or {}
+        managed: list[dict] = []
+        for item in (data or {}).get("teams") or []:
+            if not isinstance(item, dict):
+                continue
+            role_type = int(item.get("type") or 0)
+            if role_type < 2:
+                continue
+            team = item.get("team") or {}
+            tid = int(team.get("id") or 0)
+            if tid:
+                managed.append({
+                    "id": tid,
+                    "name": team.get("name") or f"团队{tid}",
+                    "type": role_type,
+                })
+        return user, managed
+
     async def get_team(self, team_id: int) -> dict:
         return self._unwrap(await self._get(f"/team/{team_id}", lentille=True))
 

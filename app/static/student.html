@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=34" />
+  <link rel="stylesheet" href="/assets/styles.css?v=45" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -25,6 +25,7 @@
     <button class="nav-btn active" data-tab="info">👤 信息维护</button>
     <button class="nav-btn" data-tab="profile">🧠 学习画像</button>
     <button class="nav-btn" data-tab="completed">📅 完成题目</button>
+    <button class="nav-btn" data-tab="notes">🗂️ 题目分类</button>
     <button class="nav-btn" data-tab="apply">📝 奖项申报</button>
     <button class="nav-btn" data-tab="awards">🏅 成果呈现</button>
   </nav>
@@ -156,6 +157,47 @@
       </section>
     </section>
 
+    <!-- 题目分类 -->
+    <section class="page hidden" id="tab-notes">
+      <section class="panel">
+        <h2>题目分类 · 我的题目知识库
+          <button class="mini primary" id="noteAddBtn" type="button">＋ 添加题目</button>
+          <button class="mini" id="noteInitTemplates" type="button">一键添加所有分类</button>
+          <button class="mini" id="noteManageCats" type="button">管理分类</button>
+        </h2>
+        <div class="hint">把做过的题按自己的理解归档，写下思路与踩坑，日后按分类快速回顾。一道题可以属于多个分类，做题感受只有一段。</div>
+        <div id="noteTemplates" class="note-templates hidden"></div>
+        <div class="alg-tree-toggle">
+          <button class="mini" id="noteAlgTreeToggle" type="button">▸ 从洛谷官方算法分类图添加分类</button>
+          <span class="hint-inline">22 个算法大类 · 240 个具体算法，勾选后加入「我的分类」</span>
+        </div>
+        <div id="noteAlgTree" class="alg-tree-panel hidden"></div>
+      </section>
+      <section class="notes-layout">
+        <aside class="panel notes-side">
+          <h3>我的分类</h3>
+          <div id="noteCatList" class="note-cat-list"></div>
+        </aside>
+        <section class="panel notes-main">
+          <h2 id="noteCatTitle">全部题目</h2>
+          <input id="noteSearch" class="note-search" placeholder="搜索题号 / 标题 / 做题感受…" />
+          <div id="noteArchiveList" class="note-archive-list"></div>
+        </section>
+      </section>
+    </section>
+
+    <!-- 添加/编辑题目归档弹窗 -->
+    <div id="noteModal" class="modal hidden">
+      <div class="modal-card" id="noteModalCard">
+        <h3 id="noteModalTitle">添加题目到分类</h3>
+        <div id="noteModalBody"></div>
+        <div class="modal-actions">
+          <button class="mini" id="noteModalCancel" type="button">取消</button>
+          <button class="mini primary" id="noteModalSave" type="button">保存</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 奖项申报 -->
     <section class="page hidden" id="tab-apply">
       <section class="panel">
@@ -223,6 +265,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=34"></script>
+  <script src="/assets/student.js?v=45"></script>
 </body>
 </html>

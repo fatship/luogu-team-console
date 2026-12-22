@@ -11,7 +11,8 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.auth import COOKIE_NAME as ADMIN_COOKIE, router as auth_router
-from .api.routes import CURRENT_TEAM_ID, router
+from .api.routes import CURRENT_ADMIN_ID, CURRENT_TEAM_ID, router
+from .api.settings import router as settings_router
 from .api.student import COOKIE_NAME as STUDENT_COOKIE, router as student_router
 from .db import async_session, init_db
 from .services import auth as auth_service
@@ -126,12 +127,18 @@ async def auth_middleware(request: Request, call_next):
         )
 
     request.state.admin = admin.username
-    return await call_next(request)
+    request.state.admin_id = admin.id
+    admin_token = CURRENT_ADMIN_ID.set(admin.id)
+    try:
+        return await call_next(request)
+    finally:
+        CURRENT_ADMIN_ID.reset(admin_token)
 
 
 app.include_router(auth_router)
 app.include_router(student_router)
 app.include_router(router)
+app.include_router(settings_router)
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"

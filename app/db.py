@@ -268,6 +268,88 @@ def _migrate_luogu_award_uid(conn) -> None:
         )
 
 
+def _migrate_admin_isolation(conn) -> None:
+    """v0.11.0：每个管理员绑定自己的洛谷凭证，团队/兴趣组归属管理员。
+
+    - teams / interest_groups 增加 owner_admin_id，旧数据统一归最早的管理员；
+    - 把旧版 .env 中的 COOKIE 与 LUOGU_TEAM_IDS 自动导入该管理员，兼容原部署；
+    - 迁移后新建的管理员默认没有任何团队，只能添加其绑定洛谷账号有管理权限的团队。
+    """
+    from datetime import datetime
+
+    from .config import LUOGU_CLIENT_ID, LUOGU_TEAM_IDS, LUOGU_UID
+
+    _ensure_column(
+        conn, "teams", "owner_admin_id",
+        "ALTER TABLE teams ADD COLUMN owner_admin_id INTEGER",
+    )
+    _ensure_column(
+        conn, "interest_groups", "owner_admin_id",
+        "ALTER TABLE interest_groups ADD COLUMN owner_admin_id INTEGER",
+    )
+    row = conn.execute(text("SELECT id FROM admins ORDER BY id LIMIT 1")).fetchone()
+    if not row:
+        return
+    admin_id = int(row[0])
+    conn.execute(
+        text("UPDATE teams SET owner_admin_id = :aid WHERE owner_admin_id IS NULL"),
+        {"aid": admin_id},
+    )
+    conn.execute(
+        text(
+            "UPDATE interest_groups SET owner_admin_id = :aid "
+            "WHERE owner_admin_id IS NULL"
+        ),
+        {"aid": admin_id},
+    )
+
+    now = datetime.utcnow()
+    for tid in LUOGU_TEAM_IDS:
+        exists = conn.execute(
+            text("SELECT id FROM teams WHERE luogu_team_id = :tid"), {"tid": tid}
+        ).fetchone()
+        if exists:
+            continue
+        conn.execute(
+            text(
+                "INSERT INTO teams (luogu_team_id, name, description, "
+                "owner_admin_id, created_at) VALUES (:tid, :name, :desc, :aid, :now)"
+            ),
+            {
+                "tid": tid,
+                "name": f"团队{tid}",
+                "desc": "旧配置导入",
+                "aid": admin_id,
+                "now": now,
+            },
+        )
+
+    if LUOGU_CLIENT_ID and LUOGU_UID:
+        exists = conn.execute(
+            text(
+                "SELECT id FROM admin_luogu_credentials WHERE admin_id = :aid"
+            ),
+            {"aid": admin_id},
+        ).fetchone()
+        if not exists:
+            luogu_uid = int(LUOGU_UID) if str(LUOGU_UID).strip().isdigit() else 0
+            conn.execute(
+                text(
+                    "INSERT INTO admin_luogu_credentials (admin_id, client_id, "
+                    "uid_cookie, luogu_uid, luogu_name, created_at, updated_at) "
+                    "VALUES (:aid, :cid, :uid, :luid, :name, :now, :now)"
+                ),
+                {
+                    "aid": admin_id,
+                    "cid": LUOGU_CLIENT_ID,
+                    "uid": str(LUOGU_UID),
+                    "luid": luogu_uid,
+                    "name": "",
+                    "now": now,
+                },
+            )
+
+
 def _ensure_schema_migrations(conn) -> None:
     """记录已执行过的迁移版本，保证重复启动、跨版本升级结果一致。"""
     conn.execute(
@@ -372,6 +454,8 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
         _ensure_column(c, "members", "passed_synced_at",
                        "ALTER TABLE members ADD COLUMN passed_synced_at DATETIME"),
     )),
+    # v0.11.0：管理员独立绑定洛谷凭证，团队/兴趣组归属管理员。
+    ("v0.11.0", _migrate_admin_isolation),
 ]
 
 
@@ -406,6 +490,7 @@ async def init_db() -> None:
 
     async with engine.begin() as conn:
         await conn.run_sync(models.Base.metadata.create_all)
-        await conn.run_sync(_run_migrations)
-        # 默认管理员账号（仅首次创建，之后不再覆盖改过的密码）
+        # 默认管理员账号（仅首次创建，之后不再覆盖改过的密码）；
+        # 需在迁移前确保管理员存在，v0.11.0 迁移把旧团队/凭证归入最早管理员。
         await conn.run_sync(_ensure_default_admin)
+        await conn.run_sync(_run_migrations)

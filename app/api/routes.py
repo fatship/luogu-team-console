@@ -13,7 +13,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..config import DEFAULT_TEAM_ID, LUOGU_TEAM_IDS
 from ..db import async_session
 from ..version import APP_UPDATED_AT, APP_VERSION
 from ..luogu.client import LuoguClient, LuoguAuthError
@@ -70,6 +69,7 @@ from ..services import (
     auth as auth_service,
     grade as grade_service,
     groups as group_service,
+    luogu_credentials as credential_service,
     monitor,
     profile as profile_service,
     scoring as scoring_service,
@@ -81,10 +81,12 @@ from ..services.status import evaluate_practice_status
 
 router = APIRouter(prefix="/api")
 
-# 当前请求的团队上下文：由中间件根据 ?team_id= 注入。
-# 这样所有既有接口无需改动函数签名即可按团队隔离数据。
+# 当前请求的团队 / 管理员上下文：由中间件注入。
 CURRENT_TEAM_ID: ContextVar[Optional[int]] = ContextVar(
     "current_team_id", default=None
+)
+CURRENT_ADMIN_ID: ContextVar[Optional[int]] = ContextVar(
+    "current_admin_id", default=None
 )
 
 
@@ -92,35 +94,114 @@ def _team_ctx() -> Optional[int]:
     return CURRENT_TEAM_ID.get()
 
 
+def _admin_id() -> int:
+    return int(CURRENT_ADMIN_ID.get() or 0)
+
+
 async def get_session() -> AsyncSession:
     async with async_session() as session:
         yield session
 
 
-async def _client() -> LuoguClient:
-    client = LuoguClient()
-    if not client.client_id or not client.uid:
-        await client.close()
-        raise HTTPException(status_code=400, detail="未配置洛谷 Cookie，请在 .env 中填写 LUOGU_CLIENT_ID 与 LUOGU_UID")
-    return client
-
-
-async def _resolve_team_id(team_id: Optional[int] = None) -> int:
-    """优先级：显式参数 > 请求上下文(前端 ?team_id=) > 默认团队。"""
-    return team_id or _team_ctx() or DEFAULT_TEAM_ID
+async def _client(session: AsyncSession, admin_id: Optional[int] = None) -> LuoguClient:
+    """按当前管理员（或显式指定管理员）绑定的洛谷凭证创建客户端。"""
+    aid = admin_id if admin_id is not None else (CURRENT_ADMIN_ID.get() or 0)
+    try:
+        return await credential_service.client_for_admin(session, aid)
+    except LuoguAuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 async def _get_team(session: AsyncSession, team_id: Optional[int] = None) -> Team:
-    """按洛谷团队 ID 解析团队行；不存在时尝试从洛谷拉取创建。"""
-    tid = await _resolve_team_id(team_id)
-    team = await session.scalar(select(Team).where(Team.luogu_team_id == tid))
+    """解析当前管理员名下的团队。
+
+    显式 team_id 必须归当前管理员，否则 403；未显式指定时优先用请求
+    上下文 ?team_id=，其次当前管理员名下 luogu_team_id 最小的团队。
+    """
+    admin_id = _admin_id()
+    if not admin_id:
+        raise HTTPException(status_code=401, detail="未登录管理员")
+    if team_id:
+        team = await session.scalar(
+            select(Team).where(
+                Team.luogu_team_id == team_id,
+                Team.owner_admin_id == admin_id,
+            )
+        )
+        if team is None:
+            raise HTTPException(
+                status_code=403, detail="该团队不存在或不属于当前管理员账号"
+            )
+        return team
+
+    ctx_tid = _team_ctx()
+    if ctx_tid:
+        team = await session.scalar(
+            select(Team).where(
+                Team.luogu_team_id == ctx_tid,
+                Team.owner_admin_id == admin_id,
+            )
+        )
+        if team is not None:
+            return team
+        # 请求上下文里是其他管理员名下的团队：明确拒绝，不返回自己别的团队数据
+        other_exists = await session.scalar(
+            select(Team.id).where(Team.luogu_team_id == ctx_tid)
+        )
+        if other_exists is not None:
+            raise HTTPException(
+                status_code=403, detail="该团队不属于当前管理员账号，无权访问"
+            )
+    team = await session.scalar(
+        select(Team)
+        .where(Team.owner_admin_id == admin_id)
+        .order_by(Team.luogu_team_id)
+        .limit(1)
+    )
     if team is None:
-        client = await _client()
-        try:
-            team = await sync.ensure_team(client, session, luogu_team_id=tid)
-        finally:
-            await client.close()
+        raise HTTPException(
+            status_code=400,
+            detail="当前管理员账号名下还没有团队，请先到「团队管理」添加团队",
+        )
     return team
+
+
+async def _resolve_team_id(session: AsyncSession, team_id: Optional[int] = None) -> int:
+    """解析当前管理员名下的洛谷团队 ID（用于归属校验与比较）。"""
+    return (await _get_team(session, team_id)).luogu_team_id
+
+
+async def _get_group(session: AsyncSession, group_id: int) -> InterestGroup:
+    """读取当前管理员名下的兴趣组；其他管理员的兴趣组一律视为不存在。"""
+    g = await session.scalar(
+        select(InterestGroup).where(
+            InterestGroup.id == group_id,
+            InterestGroup.owner_admin_id == _admin_id(),
+        )
+    )
+    if g is None:
+        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    return g
+
+
+async def _validate_group_students(
+    session: AsyncSession, student_ids: list[int]
+) -> list[int]:
+    """兴趣组成员只能挑选当前管理员名下团队的学生。"""
+    if not student_ids:
+        return []
+    ids = list(dict.fromkeys(int(x) for x in student_ids))
+    rows = await session.execute(
+        select(Student.id)
+        .join(Team, Student.team_id == Team.id)
+        .where(Student.id.in_(ids), Team.owner_admin_id == _admin_id())
+    )
+    allowed = {int(r[0]) for r in rows.all()}
+    if len(allowed) != len(ids):
+        raise HTTPException(
+            status_code=403, detail="包含不属于当前管理员所管理团队的学生"
+        )
+    return ids
 
 
 async def _resolve_problem(session: AsyncSession, pid: str) -> Problem:
@@ -142,15 +223,30 @@ async def health() -> dict:
 
 @router.get("/config")
 async def config(session: AsyncSession = Depends(get_session)) -> dict:
-    team = await _get_team(session)
-    from ..config import LUOGU_CLIENT_ID, LUOGU_UID
-
+    """当前管理员的基础配置：绑定的洛谷账号与名下团队（不共享全局凭证）。"""
+    admin_id = _admin_id()
+    cred = await credential_service.get_credential(session, admin_id)
+    teams = (
+        await session.scalars(
+            select(Team)
+            .where(Team.owner_admin_id == admin_id)
+            .order_by(Team.luogu_team_id)
+        )
+    ).all()
+    current = None
+    ctx_tid = _team_ctx()
+    if ctx_tid:
+        current = next((t for t in teams if t.luogu_team_id == ctx_tid), None)
+    if current is None and teams:
+        current = teams[0]
     return {
-        "team_id": team.luogu_team_id,
-        "default_team_id": DEFAULT_TEAM_ID,
-        "team_ids": LUOGU_TEAM_IDS,
-        "has_credentials": bool(LUOGU_CLIENT_ID and LUOGU_UID),
-        "team": TeamOut.model_validate(team).model_dump() if team else None,
+        "team_id": current.luogu_team_id if current else 0,
+        "default_team_id": teams[0].luogu_team_id if teams else 0,
+        "team_ids": [t.luogu_team_id for t in teams],
+        "has_credentials": bool(cred and cred.client_id and cred.uid_cookie),
+        "luogu_uid": cred.luogu_uid if cred else 0,
+        "luogu_name": cred.luogu_name if cred else "",
+        "team": TeamOut.model_validate(current).model_dump() if current else None,
     }
 
 
@@ -159,10 +255,9 @@ async def config(session: AsyncSession = Depends(get_session)) -> dict:
 
 @router.post("/sync/members", response_model=MessageOut)
 async def sync_members(session: AsyncSession = Depends(get_session)) -> MessageOut:
-    client = await _client()
+    client = await _client(session)
     try:
-        tid = await _resolve_team_id()
-        team = await sync.ensure_team(client, session, luogu_team_id=tid)
+        team = await _get_team(session)
         count = await sync.sync_members(client, session, team)
         # 同步成员时顺带维护学生档案（从团队备注解析姓名/班级）
         stud = await student_service.sync_students(client, session, team)
@@ -180,7 +275,7 @@ async def sync_members(session: AsyncSession = Depends(get_session)) -> MessageO
 @router.post("/sync/students", response_model=MessageOut)
 async def sync_students(session: AsyncSession = Depends(get_session)) -> MessageOut:
     """仅根据洛谷团队备注重建/更新学生档案（不改提交数据）。"""
-    client = await _client()
+    client = await _client(session)
     try:
         team = await _get_team(session)
         stud = await student_service.sync_students(client, session, team)
@@ -206,7 +301,7 @@ async def sync_submissions(
     session: AsyncSession = Depends(get_session),
 ) -> MessageOut:
     """同步练习状态。uid 优先（单个学生）；否则按 active_days 活跃度筛选；都不传则全量。"""
-    client = await _client()
+    client = await _client(session)
     try:
         team = await _get_team(session)
         q = select(Member).where(Member.team_id == team.id, Member.left_team.is_(False), Member.graduated.is_(False))
@@ -265,7 +360,7 @@ async def sync_submissions(
 async def sync_contest(
     contest_id: int, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
-    client = await _client()
+    client = await _client(session)
     try:
         team = await _get_team(session)
         contest = await sync.sync_contest(client, session, team, contest_id)
@@ -534,7 +629,7 @@ async def student_profile(uid: int, session: AsyncSession = Depends(get_session)
     )
     if not member:
         raise HTTPException(status_code=404, detail="成员不存在")
-    client = await _client()
+    client = await _client(session)
     try:
         return await profile_service.build_profile(session, member, client)
     finally:
@@ -557,33 +652,44 @@ async def student_content_score(uid: int, session: AsyncSession = Depends(get_se
     return await content_score_service.student_content_score(session, student)
 
 
-_LUOGU_SYNC_STATUS: dict = {
-    "running": False,
-    "total": 0,
-    "done": 0,
-    "contests": 0,
-    "downloaded": 0,
-    "skipped": 0,
-    "current_index": 0,
-    "contest_total": 0,
-    "current_contest": "",
-    "note": "",
-    "created": 0,
-    "updated": 0,
-    "removed": 0,
-    "rating_fixed": 0,
-    "failed": 0,
-    "message": "尚未同步",
-}
+def _blank_luogu_sync_status() -> dict:
+    return {
+        "running": False,
+        "total": 0,
+        "done": 0,
+        "contests": 0,
+        "downloaded": 0,
+        "skipped": 0,
+        "current_index": 0,
+        "contest_total": 0,
+        "current_contest": "",
+        "note": "",
+        "created": 0,
+        "updated": 0,
+        "removed": 0,
+        "rating_fixed": 0,
+        "failed": 0,
+        "message": "尚未同步",
+    }
 
 
-async def _run_luogu_sync(team_id: int, months: int = 0, scope: str = "") -> None:
+# 每个管理员独立的后台同步进度（不同管理员互不阻塞、互不串看）
+_LUOGU_SYNC_STATUS: dict[int, dict] = {}
+
+
+def _sync_status_for(admin_id: int) -> dict:
+    return _LUOGU_SYNC_STATUS.setdefault(int(admin_id), _blank_luogu_sync_status())
+
+
+async def _run_luogu_sync(
+    team_id: int, months: int = 0, scope: str = "", admin_id: int = 0
+) -> None:
     """后台按比赛驱动批量同步，避免 HTTP 请求长时间挂起。
 
     从官方比赛列表拉取范围内所有**已结束** Div 赛；已有名次的学生不再重复查询，
     进度（当前比赛/比赛进度/跳过数）实时写入状态接口供前端展示。
     """
-    status = _LUOGU_SYNC_STATUS
+    status = _sync_status_for(admin_id)
     status.update(
         running=True, total=0, done=0, contests=0, downloaded=0, skipped=0,
         current_index=0, contest_total=0, current_contest="", note="正在发现比赛",
@@ -603,8 +709,9 @@ async def _run_luogu_sync(team_id: int, months: int = 0, scope: str = "") -> Non
             ).all()
         )
         status["total"] = len(students)
-        client = await _client()
+        client = None
         try:
+            client = await _client(session, admin_id)
             result = await luogu_contest_service.sync_students_luogu_contests(
                 client, session, students, months=months, scope=scope,
                 progress=lambda patch: status.update(patch),
@@ -622,7 +729,8 @@ async def _run_luogu_sync(team_id: int, months: int = 0, scope: str = "") -> Non
             status["message"] = f"同步失败：{str(exc)[:120]}"
             status["note"] = status["message"]
         finally:
-            await client.close()
+            if client is not None:
+                await client.close()
             status["running"] = False
     if not status["failed"]:
         status["message"] = (
@@ -662,19 +770,21 @@ async def sync_luogu_contests(
 
     scope=month/quarter/year/3years；兼容 months=1/3/12/36，0 表示不限。
     """
-    if _LUOGU_SYNC_STATUS.get("running"):
+    admin_id = _admin_id()
+    status = _sync_status_for(admin_id)
+    if status.get("running"):
         return MessageOut(ok=False, message="已有同步任务在运行")
     months = max(0, min(36, months))
     scope = scope if scope in luogu_contest_service.SCOPE_LABEL else ""
     team = await _get_team(session)
-    background_tasks.add_task(_run_luogu_sync, team.id, months, scope)
+    background_tasks.add_task(_run_luogu_sync, team.id, months, scope, admin_id)
     return MessageOut(ok=True, message="已启动后台同步，可在状态接口查看进度")
 
 
 @router.get("/luogu-contests/sync/status", response_model=dict)
 async def luogu_sync_status() -> dict:
-    """查看后台同步进度。"""
-    return dict(_LUOGU_SYNC_STATUS)
+    """查看当前管理员的后台同步进度。"""
+    return dict(_sync_status_for(_admin_id()))
 
 
 # ================================================================
@@ -687,18 +797,18 @@ async def group_luogu_contests(
     group_id: int, session: AsyncSession = Depends(get_session)
 ) -> dict:
     """兴趣组学生参加洛谷官方 Rated 公开赛的情况。"""
-    g = await session.get(InterestGroup, group_id)
-    if not g:
-        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    await _get_group(session, group_id)
     return await group_service.group_official_contests(session, group_id)
 
 
-async def _run_group_luogu_sync(group_id: int, months: int = 0, scope: str = "") -> None:
+async def _run_group_luogu_sync(
+    group_id: int, months: int = 0, scope: str = "", admin_id: int = 0
+) -> None:
     """后台同步兴趣组学生的洛谷官方比赛成绩（按比赛驱动，完整榜单）。
 
-    与团队同步共用进度状态：只同步已结束比赛，已有名次不重复查询。
+    与团队同步共用当前管理员的进度状态：只同步已结束比赛，已有名次不重复查询。
     """
-    status = _LUOGU_SYNC_STATUS
+    status = _sync_status_for(admin_id)
     status.update(
         running=True, total=0, done=0, contests=0, downloaded=0, skipped=0,
         current_index=0, contest_total=0, current_contest="", note="正在发现比赛",
@@ -719,8 +829,9 @@ async def _run_group_luogu_sync(group_id: int, months: int = 0, scope: str = "")
             ).all()
         )
         status["total"] = len(students)
-        client = await _client()
+        client = None
         try:
+            client = await _client(session, admin_id)
             result = await luogu_contest_service.sync_students_luogu_contests(
                 client, session, students, months=months, scope=scope,
                 progress=lambda patch: status.update(patch),
@@ -738,7 +849,8 @@ async def _run_group_luogu_sync(group_id: int, months: int = 0, scope: str = "")
             status["message"] = f"同步失败：{str(exc)[:120]}"
             status["note"] = status["message"]
         finally:
-            await client.close()
+            if client is not None:
+                await client.close()
             status["running"] = False
     if not status["failed"]:
         status["message"] = (
@@ -762,14 +874,14 @@ async def sync_group_luogu_contests(
 
     scope=month/quarter/year/3years；兼容 months=1/3/12/36，0 表示不限。
     """
-    if _LUOGU_SYNC_STATUS.get("running"):
+    admin_id = _admin_id()
+    status = _sync_status_for(admin_id)
+    if status.get("running"):
         return MessageOut(ok=False, message="已有同步任务在运行")
-    g = await session.get(InterestGroup, group_id)
-    if not g:
-        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    await _get_group(session, group_id)
     months = max(0, min(36, months))
     scope = scope if scope in luogu_contest_service.SCOPE_LABEL else ""
-    background_tasks.add_task(_run_group_luogu_sync, group_id, months, scope)
+    background_tasks.add_task(_run_group_luogu_sync, group_id, months, scope, admin_id)
     return MessageOut(ok=True, message="已启动后台同步，可在状态接口查看进度")
 
 
@@ -1069,7 +1181,7 @@ async def dashboard(session: AsyncSession = Depends(get_session)) -> dict:
 async def create_assignment(
     body: CreateAssignmentIn, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
-    client = await _client()
+    client = await _client(session)
     try:
         team = await _get_team(session)
         luogu_training_id = None
@@ -1105,7 +1217,7 @@ async def create_assignment(
 async def add_problems(
     assignment_id: int, body: AddProblemsIn, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
-    client = await _client()
+    client = await _client(session)
     try:
         assignment = await session.get(Assignment, assignment_id)
         if not assignment:
@@ -1138,7 +1250,7 @@ async def add_problems(
 async def create_contest(
     body: CreateContestIn, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
-    client = await _client()
+    client = await _client(session)
     try:
         team = await _get_team(session)
         start = int(body.start_time.timestamp()) if body.start_time else None
@@ -1173,7 +1285,7 @@ async def create_contest(
 async def create_problem(
     body: CreateProblemIn, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
-    client = await _client()
+    client = await _client(session)
     try:
         res = await client.create_problem(
             title=body.title,
@@ -1200,7 +1312,7 @@ async def create_problem(
 async def search_problems(
     body: SearchProblemIn, session: AsyncSession = Depends(get_session)
 ) -> dict:
-    client = await _client()
+    client = await _client(session)
     try:
         data = await client.search_problems(body.keyword, body.page)
         problems = data.get("problems") or []
@@ -1302,42 +1414,66 @@ async def _team_card(session: AsyncSession, team: Team) -> dict:
 
 @router.get("/teams", response_model=list[TeamOutWithCount])
 async def list_teams(session: AsyncSession = Depends(get_session)) -> list:
-    """已纳入管理的团队列表（含配置中声明但尚未同步的团队）。"""
-    teams = (await session.scalars(select(Team).order_by(Team.luogu_team_id))).all()
-    synced_ids = {t.luogu_team_id for t in teams}
-    result = [await _team_card(session, t) for t in teams]
-    # 把 .env 里配置但数据库里还没有的团队补成空卡片，方便一键同步
-    for tid in LUOGU_TEAM_IDS:
-        if tid not in synced_ids:
-            result.append({
-                "id": 0,
-                "luogu_team_id": tid,
-                "name": f"团队{tid}",
-                "description": "已配置，尚未同步",
-                "member_count": 0,
-                "student_count": 0,
-                "active_count": 0,
-                "left_count": 0,
-                "graduated_count": 0,
-            })
-    result.sort(key=lambda x: x["luogu_team_id"])
-    return result
+    """当前管理员名下的团队列表（不同管理员互不可见对方的团队）。"""
+    teams = (
+        await session.scalars(
+            select(Team)
+            .where(Team.owner_admin_id == _admin_id())
+            .order_by(Team.luogu_team_id)
+        )
+    ).all()
+    return [await _team_card(session, t) for t in teams]
 
 
 @router.post("/teams", response_model=MessageOut)
 async def add_team(
     body: CreateTeamIn, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
-    """添加一个待管理团队（本地建档；成员用「同步团队成员」拉取）。"""
+    """添加一个当前管理员洛谷账号有管理员权限的团队。
+
+    先校验当前管理员已绑定洛谷凭证，再用该凭证拉取 /user/mine/team，
+    只有 type>=2（管理员/创建者）的团队才允许纳入管理；一个团队同时只能
+    归属一个管理员账号，避免不同管理员管理同一团队。
+    """
+    admin_id = _admin_id()
     existing = await session.scalar(
         select(Team).where(Team.luogu_team_id == body.luogu_team_id)
     )
     if existing:
-        return MessageOut(ok=False, message=f"团队 {body.luogu_team_id} 已在管理中")
+        if existing.owner_admin_id == admin_id:
+            return MessageOut(ok=False, message=f"团队 {body.luogu_team_id} 已在管理中")
+        return MessageOut(
+            ok=False,
+            message=f"团队 {body.luogu_team_id} 已由其他管理员账号管理，不能重复添加",
+        )
+    try:
+        client = await _client(session)
+    except HTTPException as exc:
+        return MessageOut(ok=False, message=str(exc.detail))
+    try:
+        user, managed = await client.get_identity_and_managed_teams()
+    except Exception as exc:  # noqa: BLE001
+        return MessageOut(
+            ok=False, message=f"校验洛谷团队权限失败：{str(exc)[:120]}"
+        )
+    finally:
+        await client.close()
+
+    item = next((t for t in managed if int(t["id"]) == body.luogu_team_id), None)
+    if item is None:
+        who = user.get("name") or user.get("uid") or "当前绑定账号"
+        return MessageOut(
+            ok=False,
+            message=(
+                f"绑定的洛谷账号（{who}）没有团队 {body.luogu_team_id} 的管理员权限，无法添加。"
+                "只能添加该洛谷账号在「我管理的团队」中具有管理员/创建者权限的团队。"
+            ),
+        )
     team = Team(
         luogu_team_id=body.luogu_team_id,
-        name=body.name or f"团队{body.luogu_team_id}",
+        name=(body.name or "").strip() or item.get("name") or f"团队{body.luogu_team_id}",
         description=body.description,
+        owner_admin_id=admin_id,
     )
     session.add(team)
     await session.commit()
@@ -1353,9 +1489,9 @@ async def sync_team(
     luogu_team_id: int, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
     """同步指定团队的成员与学生档案。"""
-    client = await _client()
+    client = await _client(session)
     try:
-        team = await sync.ensure_team(client, session, luogu_team_id=luogu_team_id)
+        team = await _get_team(session, luogu_team_id)
         count = await sync.sync_members(client, session, team)
         stud = await student_service.sync_students(client, session, team)
         return MessageOut(
@@ -1374,9 +1510,14 @@ async def remove_team(
     luogu_team_id: int, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
     """从管理中移除团队（连同其成员/学生/作业等数据）。兴趣组成员会一并清理。"""
-    team = await session.scalar(select(Team).where(Team.luogu_team_id == luogu_team_id))
+    team = await session.scalar(
+        select(Team).where(
+            Team.luogu_team_id == luogu_team_id,
+            Team.owner_admin_id == _admin_id(),
+        )
+    )
     if not team:
-        return MessageOut(ok=False, message="团队不存在")
+        return MessageOut(ok=False, message="团队不存在或不属于当前管理员账号")
     from sqlalchemy import delete as _delete
 
     # 兴趣组中属于本团队的学生先移除
@@ -1546,7 +1687,11 @@ async def list_all_students(session: AsyncSession = Depends(get_session)) -> lis
         select(Student, Member, Team)
         .join(Member, Student.member_id == Member.id)
         .join(Team, Student.team_id == Team.id)
-        .where(Student.left_team.is_(False), Student.graduated.is_(False))
+        .where(
+            Team.owner_admin_id == _admin_id(),
+            Student.left_team.is_(False),
+            Student.graduated.is_(False),
+        )
         .order_by(Team.luogu_team_id, Student.class_name, Student.name)
     )
     all_rows = rows.all()
@@ -1648,7 +1793,11 @@ async def _group_out(session: AsyncSession, g: InterestGroup) -> dict:
 @router.get("/groups", response_model=list[InterestGroupOut])
 async def list_groups(session: AsyncSession = Depends(get_session)) -> list:
     groups = (
-        await session.scalars(select(InterestGroup).order_by(InterestGroup.id))
+        await session.scalars(
+            select(InterestGroup)
+            .where(InterestGroup.owner_admin_id == _admin_id())
+            .order_by(InterestGroup.id)
+        )
     ).all()
     return [await _group_out(session, g) for g in groups]
 
@@ -1657,13 +1806,17 @@ async def list_groups(session: AsyncSession = Depends(get_session)) -> list:
 async def create_group(
     body: CreateGroupIn, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
+    student_ids = await _validate_group_students(session, body.student_ids)
     g = InterestGroup(
-        name=body.name.strip(), description=body.description, color=body.color
+        name=body.name.strip(),
+        description=body.description,
+        color=body.color,
+        owner_admin_id=_admin_id(),
     )
     session.add(g)
     await session.flush()
     count = await group_service.replace_group_members(
-        session, g.id, body.student_ids
+        session, g.id, student_ids
     )
     await session.commit()
     return MessageOut(
@@ -1677,9 +1830,7 @@ async def create_group(
 async def get_group(
     group_id: int, session: AsyncSession = Depends(get_session)
 ) -> dict:
-    g = await session.get(InterestGroup, group_id)
-    if not g:
-        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    g = await _get_group(session, group_id)
     out = await _group_out(session, g)
     people = await group_service.get_group_students(session, group_id)
     out["members"] = [
@@ -1708,9 +1859,7 @@ async def update_group(
     body: UpdateGroupIn,
     session: AsyncSession = Depends(get_session),
 ) -> MessageOut:
-    g = await session.get(InterestGroup, group_id)
-    if not g:
-        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    g = await _get_group(session, group_id)
     if body.name is not None:
         g.name = body.name.strip()
     if body.description is not None:
@@ -1719,8 +1868,9 @@ async def update_group(
         g.color = body.color
     count = None
     if body.student_ids is not None:
+        student_ids = await _validate_group_students(session, body.student_ids)
         count = await group_service.replace_group_members(
-            session, group_id, body.student_ids
+            session, group_id, student_ids
         )
     await session.commit()
     msg = f"兴趣组「{g.name}」已更新"
@@ -1735,9 +1885,7 @@ async def delete_group(
 ) -> MessageOut:
     from sqlalchemy import delete as _delete
 
-    g = await session.get(InterestGroup, group_id)
-    if not g:
-        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    g = await _get_group(session, group_id)
     await session.execute(
         _delete(InterestGroupMember).where(InterestGroupMember.group_id == group_id)
     )
@@ -1753,9 +1901,7 @@ async def group_dashboard(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """虚拟班级学习状态总览：跨团队聚合做题数、活跃度、难度、算法、趋势。"""
-    g = await session.get(InterestGroup, group_id)
-    if not g:
-        raise HTTPException(status_code=404, detail="兴趣组不存在")
+    g = await _get_group(session, group_id)
     data = await group_service.group_summary(session, group_id, low_days=low_days)
     data["group"] = await _group_out(session, g)
     return data
@@ -1776,7 +1922,7 @@ async def sync_contests(
     contest_ids 为空：同步团队全部比赛（列表 + 每场排行榜）；
     指定 contest_ids：只同步这些比赛的排行榜。
     """
-    client = await _client()
+    client = await _client(session)
     try:
         team = await _get_team(session)
         ids = body.contest_ids if body else []
@@ -1852,6 +1998,7 @@ async def group_contest_stats(
     group_id: int, session: AsyncSession = Depends(get_session)
 ) -> dict:
     """兴趣组团队比赛统计：积分总榜、成员明细、参赛比赛清单。"""
+    await _get_group(session, group_id)
     return await scoring_service.group_contest_stats(session, group_id)
 
 
@@ -1860,22 +2007,25 @@ async def sync_group_contests(
     group_id: int, session: AsyncSession = Depends(get_session)
 ) -> MessageOut:
     """同步兴趣组涉及的所有团队（组员所属团队）的比赛列表与排行榜。"""
-    g = await session.get(InterestGroup, group_id)
-    if not g:
-        raise HTTPException(status_code=404, detail="兴趣组不存在")
-    # 组内学生所属团队
+    await _get_group(session, group_id)
+    # 组内学生所属团队（仅同步当前管理员名下的团队）
     rows = await session.execute(
         select(Team)
         .join(Student, Student.team_id == Team.id)
         .join(InterestGroupMember, InterestGroupMember.student_id == Student.id)
-        .where(InterestGroupMember.group_id == group_id, Student.left_team.is_(False), Student.graduated.is_(False))
+        .where(
+            InterestGroupMember.group_id == group_id,
+            Team.owner_admin_id == _admin_id(),
+            Student.left_team.is_(False),
+            Student.graduated.is_(False),
+        )
         .distinct()
     )
     teams = rows.scalars().all()
     if not teams:
         return MessageOut(ok=False, message="兴趣组暂无成员")
 
-    client = await _client()
+    client = await _client(session)
     try:
         total_contests = 0
         total_parts = 0
@@ -2003,16 +2153,20 @@ async def review_award(
         team = await session.scalar(
             select(Team)
             .join(Student, Student.team_id == Team.id)
-            .where(Student.luogu_uid == uid, Team.luogu_team_id == await _resolve_team_id())
+            .where(Student.luogu_uid == uid, Team.owner_admin_id == _admin_id())
         )
     else:
         student = await session.scalar(select(Student).where(Student.id == award.student_id))
         team = (
-            await session.scalar(select(Team).where(Team.id == student.team_id))
+            await session.scalar(
+                select(Team).where(
+                    Team.id == student.team_id, Team.owner_admin_id == _admin_id()
+                )
+            )
             if student else None
         )
     if team is None:
-        raise HTTPException(status_code=403, detail="无权审批其他团队的奖项")
+        raise HTTPException(status_code=403, detail="无权审批其他管理员团队的奖项")
     action = (payload.action or "").strip()
     note = (payload.review_note or "").strip()
     if action == "approve":
@@ -2052,12 +2206,16 @@ async def delete_award(
         raise HTTPException(status_code=404, detail="奖项不存在")
     student = await session.scalar(select(Student).where(Student.id == award.student_id))
     team = (
-        await session.scalar(select(Team).where(Team.id == student.team_id))
+        await session.scalar(
+            select(Team).where(
+                Team.id == student.team_id, Team.owner_admin_id == _admin_id()
+            )
+        )
         if student
         else None
     )
-    if team is None or team.luogu_team_id != await _resolve_team_id():
-        raise HTTPException(status_code=403, detail="无权操作其他团队的奖项")
+    if team is None:
+        raise HTTPException(status_code=403, detail="无权操作其他管理员团队的奖项")
     cert = award.certificate
     await session.delete(award)
     await session.commit()

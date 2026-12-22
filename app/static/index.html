@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=37" />
+  <link rel="stylesheet" href="/assets/styles.css?v=38" />
 </head>
 <body>
   <header class="topbar">
@@ -33,6 +33,7 @@
     <button class="nav-btn" data-page="awards">🏅 奖项管理</button>
     <button class="nav-btn" data-page="scoreboard">📊 内容评分排名</button>
     <button class="nav-btn" data-page="ops">⚙️ 更新操作</button>
+    <button class="nav-btn" data-page="settings">🔐 系统设置</button>
     <div class="global-filter">
       <label>活跃度：</label>
       <select id="globalActive">
@@ -50,7 +51,7 @@
       <section class="panel">
         <h2>我管理的团队 <span class="hint-inline" id="teamsSummary"></span>
           <button class="mini" id="refreshTeams">刷新</button></h2>
-        <div class="hint">一个账号可控制多个洛谷团队。点击卡片的「进入」切换当前团队，其余栏目数据都会随之切换；也可在此添加新团队、同步成员。</div>
+        <div class="hint">当前管理员账号只能管理自己绑定的洛谷账号拥有管理员权限的团队；不同管理员账号各自管理各自团队，互相看不到对方的数据。点击卡片的「进入」切换当前团队，其余栏目数据都会随之切换。</div>
         <div id="teamsGrid" class="team-grid"></div>
       </section>
       <section class="panel">
@@ -60,7 +61,7 @@
           <input id="newTeamName" placeholder="团队名称（可选）" />
           <button id="addTeamBtn">添加团队</button>
         </div>
-        <div class="hint">添加后到「更新操作」页点「同步团队成员」拉取该团队的成员与学生档案。也可以直接把团队 ID 写进 .env 的 LUOGU_TEAM_IDS。</div>
+        <div class="hint">添加前请先在「🔐 系统设置」绑定当前管理员的洛谷账号凭证；只能添加该洛谷账号在「我管理的团队」中具有管理员/创建者权限的团队，且一个团队只能归属一个管理员账号。添加后到「更新操作」页点「同步团队成员」拉取成员与学生档案。</div>
       </section>
     </section>
 
@@ -396,6 +397,34 @@
         </div>
       </section>
     </section>
+
+    <!-- ========== 系统设置 ========== -->
+    <section class="page hidden" id="page-settings">
+      <section class="panel">
+        <h2>我的洛谷账号凭证 <span class="hint-inline" id="luoguBindSummary">加载中…</span></h2>
+        <div class="hint">每个管理员账号独立绑定一个洛谷账号凭证，才能添加并同步该洛谷账号拥有管理员权限的团队。不同管理员账号绑定不同洛谷账号，各自管理各自团队的数据。</div>
+        <div id="luoguBindBox" class="bind-box">加载中…</div>
+        <div class="form row-form" style="margin-top:10px">
+          <input id="bindClientId" placeholder="__client_id（浏览器 Cookie 值）" autocomplete="off" />
+          <input id="bindUid" placeholder="_uid（数字 UID）" autocomplete="off" />
+          <button id="saveLuoguBind" class="primary">验证并绑定</button>
+          <button id="clearLuoguBind" class="mini danger">解绑</button>
+        </div>
+        <div class="hint">获取方式：浏览器登录 luogu.com.cn → F12 开发者工具 → Application（应用）→ Cookies → https://www.luogu.com.cn，复制 <code>__client_id</code> 与 <code>_uid</code> 的值。凭证仅保存在本系统，用于以该洛谷账号身份读取团队与同步数据。</div>
+      </section>
+      <section class="panel">
+        <h2>管理员账号 <span class="hint-inline" id="adminListSummary"></span>
+          <button class="mini" id="refreshSettings">刷新</button></h2>
+        <div class="hint">每位教练使用独立管理员账号，登录后绑定自己的洛谷账号凭证。账号之间互相看不到对方名下的团队、学生与兴趣组。</div>
+        <div id="adminList" class="list" style="margin-top:10px"></div>
+        <h3 style="margin:16px 0 6px;font-size:14px">新增管理员账号</h3>
+        <div class="form row-form">
+          <input id="newAdminUsername" placeholder="管理员用户名（2~30 位）" autocomplete="off" />
+          <input id="newAdminPassword" type="password" placeholder="初始密码（至少 6 位）" autocomplete="new-password" />
+          <button id="addAdminBtn" class="primary">新增管理员</button>
+        </div>
+      </section>
+    </section>
   </main>
 
   <!-- 编辑学生弹窗 -->
@@ -537,6 +566,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=37"></script>
+  <script src="/assets/app.js?v=38"></script>
 </body>
 </html>

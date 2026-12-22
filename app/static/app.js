@@ -30,7 +30,12 @@ async function api(path, opts = {}) {
     location.href = "/admin/login?mode=admin&next=" + encodeURIComponent(target);
     return { ok: false, message: "登录已失效，正在跳转登录页" };
   }
-  try { return await res.json(); }
+  try {
+    const data = await res.json();
+    // 后端 HTTPException 返回 {detail: "..."}；统一补到 message，便于各页面 toast 统一展示
+    if (!res.ok && data && !data.message && data.detail) data.message = data.detail;
+    return data;
+  }
   catch (e) { return { ok: false, message: "响应解析失败" }; }
 }
 
@@ -54,6 +59,7 @@ async function loadTeamSwitcher() {
   if (!CURRENT_TEAM || !pool.some(t => t.luogu_team_id === CURRENT_TEAM)) {
     CURRENT_TEAM = pool.length ? pool[0].luogu_team_id : null;
     if (CURRENT_TEAM) localStorage.setItem("current_team", String(CURRENT_TEAM));
+    else localStorage.removeItem("current_team");
   }
   sel.innerHTML = _teamsCache.map(t =>
     `<option value="${t.luogu_team_id}" ${t.luogu_team_id === CURRENT_TEAM ? "selected" : ""}>${esc(t.name)}（${t.luogu_team_id}）</option>`
@@ -157,6 +163,7 @@ const PAGE_LOADERS = {
   awards: loadAwardsPage,
   scoreboard: loadScoreboardPage,
   ops: loadOpsPage,
+  settings: loadSettingsPage,
 };
 
 function showPage(name) {
@@ -179,10 +186,16 @@ function bindNav() {
 // ================= 首页 =================
 async function loadDashboard() {
   const cfg = await api("/config");
-  $("#credStatus").textContent = cfg.has_credentials ? "✔ 已配置洛谷凭证" : "⚠ 未配置洛谷 Cookie";
+  $("#credStatus").textContent = cfg.has_credentials
+    ? `✔ 洛谷账号：${cfg.luogu_name || cfg.luogu_uid || "已绑定"}`
+    : "⚠ 未绑定洛谷凭证";
+  if (!cfg.has_credentials) {
+    $("#overview").innerHTML = `<div class="card"><div class="lbl">当前管理员尚未绑定洛谷账号凭证，请先到「🔐 系统设置」绑定，再到「团队管理」添加团队。</div></div>`;
+    return;
+  }
   const d = await api("/dashboard");
-  if (!d.team) {
-    $("#overview").innerHTML = `<div class="card"><div class="lbl">尚未同步团队，请到「更新操作」页点「同步团队成员」。</div></div>`;
+  if (!d || !d.team) {
+    $("#overview").innerHTML = `<div class="card"><div class="lbl">当前账号名下还没有团队，请到「团队管理」添加绑定洛谷账号有管理员权限的团队，再同步成员。</div></div>`;
     return;
   }
   $("#overview").innerHTML = `
@@ -812,13 +825,105 @@ async function loadStatsPage() {
   await loadStats();
 }
 
+// ================= 系统设置页 =================
+async function loadSettingsPage() {
+  const [bindData, adminData] = await Promise.all([
+    api("/settings/luogu"),
+    api("/settings/admins"),
+  ]);
+
+  const box = $("#luoguBindBox");
+  $("#credStatus").textContent = (bindData && bindData.bound)
+    ? `✔ 洛谷账号：${bindData.luogu_name || bindData.luogu_uid || "已绑定"}`
+    : "⚠ 未绑定洛谷凭证";
+  if (bindData && bindData.ok && bindData.bound) {
+    $("#luoguBindSummary").textContent = "已绑定";
+    box.innerHTML = `
+      <div class="bind-field"><span class="bind-label">状态</span><span class="bind-value"><span class="tag ok">✔ 已绑定</span></span></div>
+      <div class="bind-field"><span class="bind-label">洛谷账号</span><span class="bind-value">${esc(bindData.luogu_name || "（未获取昵称）")} · UID ${bindData.luogu_uid}</span></div>
+      <div class="bind-field"><span class="bind-label">__client_id</span><span class="bind-value">${esc(bindData.client_id_masked || "—")}</span></div>
+      <div class="bind-field"><span class="bind-label">名下团队</span><span class="bind-value">${bindData.team_count} 个</span></div>
+      <div class="bind-field"><span class="bind-label">更新时间</span><span class="bind-value">${fmtTime(bindData.bound_at)}</span></div>`;
+    $("#clearLuoguBind").disabled = false;
+  } else {
+    $("#luoguBindSummary").textContent = "尚未绑定";
+    box.innerHTML = `<div class="hint">⚠ 尚未绑定洛谷账号凭证。绑定后才能添加团队与同步成员、练习状态、公开赛等数据。</div>`;
+    $("#clearLuoguBind").disabled = true;
+  }
+
+  const list = (adminData && adminData.admins) || [];
+  $("#adminListSummary").textContent = `共 ${list.length} 个管理员账号`;
+  $("#adminList").innerHTML = list.map(a => `
+    <div class="row-item admin-row">
+      <div>
+        <div class="name">${esc(a.username)} ${a.is_self ? '<span class="tag ok">当前登录</span>' : ""}</div>
+        <div class="sub">洛谷凭证：${a.bound ? `${esc(a.luogu_name || "已绑定")}（UID ${a.luogu_uid}）` : "未绑定"} · 名下团队 ${a.team_count} 个</div>
+      </div>
+      <div class="spacer"></div>
+      ${a.is_self ? "" : `<button class="mini danger admin-del" data-id="${a.id}" data-name="${esc(a.username)}" type="button">删除账号</button>`}
+    </div>`).join("") || `<div class="hint">暂无管理员账号</div>`;
+
+  $$("#adminList .admin-del").forEach(btn => {
+    btn.addEventListener("click", () => deleteAdminAccount(Number(btn.dataset.id), btn.dataset.name));
+  });
+}
+
+async function saveLuoguBind() {
+  const client_id = $("#bindClientId").value.trim();
+  const uid = $("#bindUid").value.trim();
+  if (!client_id || !uid) { toast("请填写 __client_id 和 _uid"); return; }
+  const btn = $("#saveLuoguBind");
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "验证中…";
+  const data = await api("/settings/luogu", { method: "PUT", body: JSON.stringify({ client_id, uid }) });
+  btn.disabled = false; btn.textContent = old;
+  toast(data.message || (data.ok ? "绑定成功" : "绑定失败"));
+  if (data.ok) {
+    $("#bindClientId").value = "";
+    $("#bindUid").value = "";
+    await loadSettingsPage();
+    await loadTeamSwitcher();
+  }
+}
+
+async function clearLuoguBind() {
+  if (!confirm("确定解绑当前管理员的洛谷账号凭证吗？解绑后无法添加团队或同步数据。")) return;
+  const data = await api("/settings/luogu", { method: "DELETE" });
+  toast(data.message || (data.ok ? "已解绑" : "解绑失败"));
+  if (data.ok) {
+    await loadSettingsPage();
+    await loadTeamSwitcher();
+  }
+}
+
+async function addAdminAccount() {
+  const username = $("#newAdminUsername").value.trim();
+  const password = $("#newAdminPassword").value;
+  if (!username || !password) { toast("请填写新管理员用户名和初始密码"); return; }
+  if (password.length < 6) { toast("初始密码至少 6 位"); return; }
+  const data = await api("/settings/admins", { method: "POST", body: JSON.stringify({ username, password }) });
+  toast(data.message || (data.ok ? "已创建" : "创建失败"));
+  if (data.ok) {
+    $("#newAdminUsername").value = "";
+    $("#newAdminPassword").value = "";
+    await loadSettingsPage();
+  }
+}
+
+async function deleteAdminAccount(id, name) {
+  if (!confirm(`确定删除管理员账号「${name}」吗？该账号名下必须没有团队和兴趣组，操作不可恢复。`)) return;
+  const data = await api(`/settings/admins/${id}`, { method: "DELETE" });
+  toast(data.message || (data.ok ? "已删除" : "删除失败"));
+  if (data.ok) await loadSettingsPage();
+}
+
 // ================= 团队管理页 =================
 async function loadTeamsPage() {
   await loadTeamSwitcher();
   const teams = _teamsCache;
   $("#teamsSummary").textContent = `共 ${teams.length} 个团队 · ${teams.reduce((s,t)=>s+t.student_count,0)} 名学生`;
   const grid = $("#teamsGrid");
-  if (!teams.length) { grid.innerHTML = `<div class="hint">尚未管理任何团队，请在下方添加。</div>`; return; }
+  if (!teams.length) { grid.innerHTML = `<div class="hint">当前管理员名下还没有团队。请先到「🔐 系统设置」绑定洛谷账号凭证，再到下方添加该洛谷账号拥有管理员权限的团队。</div>`; return; }
   grid.innerHTML = teams.map(t => {
     const synced = t.student_count > 0;
     const isCur = t.luogu_team_id === CURRENT_TEAM;
@@ -1990,6 +2095,11 @@ function bindCommon() {
   $("#cancelPwd").addEventListener("click", closePwdModal);
   $("#savePwd").addEventListener("click", savePwd);
   $("#pwdModal").addEventListener("click", e => { if (e.target.id === "pwdModal") closePwdModal(); });
+  // 系统设置
+  $("#refreshSettings").addEventListener("click", loadSettingsPage);
+  $("#saveLuoguBind").addEventListener("click", saveLuoguBind);
+  $("#clearLuoguBind").addEventListener("click", clearLuoguBind);
+  $("#addAdminBtn").addEventListener("click", addAdminAccount);
 }
 
 bindNav();
