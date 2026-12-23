@@ -1,6 +1,7 @@
 # 本地数据库（开发用 SQLite，内含真实学生数据，切勿提交）
 coach.db
 *.db
+*.db.bak-*
 
 # 服务器同步工具（含 SSH 连接信息，仅本机使用，切勿提交）
 sync_server.py
