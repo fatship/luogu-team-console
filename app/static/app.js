@@ -1804,8 +1804,13 @@ async function loadOpsPage() {
 let _autoSyncEnabled = true;
 
 async function loadAutoSync() {
-  const data = await api("/api/settings/auto-sync");
-  if (!data || !data.ok) return;
+  const data = await api("/settings/auto-sync");
+  if (!data || !data.ok) {
+    const state = $("#autoSyncState");
+    state.className = "auto-sync-status off";
+    state.textContent = "加载失败";
+    return;
+  }
   _autoSyncEnabled = !!data.enabled;
   $("#autoSyncStart").value = data.window_start || "01:00";
   $("#autoSyncEnd").value = data.window_end || "01:10";
@@ -1829,7 +1834,7 @@ async function loadAutoSync() {
 }
 
 async function saveAutoSync(payload) {
-  const data = await api("/api/settings/auto-sync", {
+  const data = await api("/settings/auto-sync", {
     method: "PUT", body: JSON.stringify(payload),
   });
   if (!data || !data.ok) {
