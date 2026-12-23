@@ -1042,20 +1042,39 @@ function renderNoteTemplates() {
     if (!grouped[g]) grouped[g] = [];
     grouped[g].push(t);
   }
-  const order = ["语法类", "基础数据结构类", "基础算法类"];
+  const order = ["语法类", "基础数据结构类", "基础算法类", "来源分类"];
   const groups = [
     ...order.filter(g => grouped[g]),
     ...Object.keys(grouped).filter(g => !order.includes(g)),
   ];
   box.innerHTML = `
-    <div class="hint">预设分类：点标签即可添加；已添加的标签会变灰，不能重复添加。也可点上方「一键添加所有分类」。</div>
-    ${groups.map(g => `
+    <div class="hint">预设分类：点标签即可添加；已添加的标签会变灰，不能重复添加。也可按组「一键添加本组」，或点上方「一键添加所有分类」。</div>
+    ${groups.map(g => {
+      const allDone = grouped[g].every(t => t.enabled);
+      return `
       <div class="note-template-group">
-        <div class="note-template-group-title">${esc(g)}</div>
+        <div class="note-template-group-title">${esc(g)} <button class="mini note-group-add" data-group="${esc(g)}" type="button" ${allDone ? "disabled" : ""}>${allDone ? "本组已全部添加" : "＋ 一键添加本组"}</button></div>
         <div class="note-template-chips">
           ${grouped[g].map(t => `<button class="note-chip ${t.enabled ? "added" : ""}" style="--chip:${esc(t.color)}" data-name="${esc(t.name)}" type="button" ${t.enabled ? "disabled" : ""} title="${t.enabled ? "已添加" : "点击添加"}">${esc(t.icon)} ${esc(t.name)}</button>`).join("")}
         </div>
-      </div>`).join("")}`;
+      </div>`;
+    }).join("")}`;
+  box.querySelectorAll(".note-group-add:not(:disabled)").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const group = btn.dataset.group;
+      btn.disabled = true;
+      const data = await api("/api/student/question-notes/categories/init-group", {
+        method: "POST", body: JSON.stringify({ group }),
+      });
+      if (!data.ok) {
+        btn.disabled = false;
+        toast(data.detail || "添加失败");
+        return;
+      }
+      toast(data.added ? `「${group}」已添加 ${data.added} 个分类` : `「${group}」已全部添加`);
+      await loadNotes();
+    });
+  });
   box.querySelectorAll(".note-chip:not(.added)").forEach(btn => {
     btn.addEventListener("click", async () => {
       const name = btn.dataset.name;

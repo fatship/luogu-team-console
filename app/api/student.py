@@ -110,6 +110,26 @@ CATEGORY_TEMPLATES = [
     {"name": "基础线性代数", "icon": "➗", "color": "#64748b", "group": "基础算法类"},
     {"name": "线段树的进阶用法", "icon": "📈", "color": "#0f766e", "group": "基础算法类"},
     {"name": "动态规划的设计与优化", "icon": "🧠", "color": "#1d4ed8", "group": "基础算法类"},
+    # 来源分类：GESP 1~8 级
+    {"name": "GESP 一级", "icon": "🎓", "color": "#94a3b8", "group": "来源分类"},
+    {"name": "GESP 二级", "icon": "🎓", "color": "#38bdf8", "group": "来源分类"},
+    {"name": "GESP 三级", "icon": "🎓", "color": "#0ea5e9", "group": "来源分类"},
+    {"name": "GESP 四级", "icon": "🎓", "color": "#0284c7", "group": "来源分类"},
+    {"name": "GESP 五级", "icon": "🎓", "color": "#2563eb", "group": "来源分类"},
+    {"name": "GESP 六级", "icon": "🎓", "color": "#4f46e5", "group": "来源分类"},
+    {"name": "GESP 七级", "icon": "🎓", "color": "#7c3aed", "group": "来源分类"},
+    {"name": "GESP 八级", "icon": "🎓", "color": "#9333ea", "group": "来源分类"},
+    # 来源分类：竞赛与平台
+    {"name": "NOIP提高组", "icon": "🏆", "color": "#dc2626", "group": "来源分类"},
+    {"name": "NOIP普及组", "icon": "🥇", "color": "#ea580c", "group": "来源分类"},
+    {"name": "NOIP", "icon": "🏅", "color": "#d97706", "group": "来源分类"},
+    {"name": "省选", "icon": "🎖️", "color": "#b91c1c", "group": "来源分类"},
+    {"name": "CSP-J", "icon": "🥉", "color": "#0891b2", "group": "来源分类"},
+    {"name": "CSP-S", "icon": "🥈", "color": "#0369a1", "group": "来源分类"},
+    {"name": "APIO", "icon": "🌏", "color": "#7c3aed", "group": "来源分类"},
+    {"name": "AtCoder", "icon": "🔴", "color": "#ef4444", "group": "来源分类"},
+    {"name": "CodeForce", "icon": "🔵", "color": "#2563eb", "group": "来源分类"},
+    {"name": "USACO", "icon": "🐮", "color": "#059669", "group": "来源分类"},
 ]
 
 
@@ -920,6 +940,10 @@ class TemplateAddIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
+class TemplateGroupIn(BaseModel):
+    group: str = Field(min_length=1, max_length=50)
+
+
 class ArchiveIn(BaseModel):
     pid: str = Field(min_length=1, max_length=30)
     category_ids: list[int] = []
@@ -1304,6 +1328,41 @@ async def add_template_category(
     session.add(c)
     await session.commit()
     return {"ok": True, "added": 1, "id": c.id}
+
+
+@router.post("/question-notes/categories/init-group")
+async def init_category_group(
+    payload: TemplateGroupIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """一键启用某个预设分组下的全部分类（保留各自的图标与颜色）。"""
+    uid = await _uid_of(session, account)
+    if not uid:
+        raise HTTPException(status_code=400, detail="账号未绑定洛谷 uid")
+    group = payload.group.strip()
+    templates = [(i, t) for i, t in enumerate(CATEGORY_TEMPLATES) if t.get("group") == group]
+    if not templates:
+        raise HTTPException(status_code=404, detail="预设分组不存在")
+    existing = set(
+        (await session.scalars(
+            select(ProblemCategory.name).where(
+                ProblemCategory.luogu_uid == uid,
+                ProblemCategory.name.in_([t["name"] for _, t in templates]),
+            )
+        )).all()
+    )
+    added = 0
+    for i, t in templates:
+        if t["name"] in existing:
+            continue
+        session.add(ProblemCategory(
+            luogu_uid=uid, name=t["name"], icon=t["icon"], color=t["color"],
+            sort_order=i, is_template=True,
+        ))
+        added += 1
+    await session.commit()
+    return {"ok": True, "added": added, "group": group}
 
 
 @router.post("/question-notes/categories")

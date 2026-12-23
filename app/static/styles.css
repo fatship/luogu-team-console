@@ -813,7 +813,8 @@ button.danger { background: var(--danger); }
 .note-templates { margin-top: 12px; padding: 10px 12px; background: var(--panel-2, rgba(127,127,127,.05)); border-radius: 8px; }
 .note-template-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .note-template-group + .note-template-group { margin-top: 10px; }
-.note-template-group-title { font-size: 12px; font-weight: 600; color: var(--muted); }
+.note-template-group-title { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.note-template-group-title .note-group-add { padding: 2px 8px; font-size: 11px; font-weight: 400; }
 .note-chip {
   display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px;
   border: 1px solid var(--chip, #94a3b8); color: var(--chip, #64748b);
