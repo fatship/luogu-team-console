@@ -51,6 +51,7 @@ _PUBLIC_PATHS = {
     "/api/student/login",
     "/parent/login",
     "/api/parent/login",
+    "/api/version",
     "/favicon.ico",
 }
 _PUBLIC_PREFIXES = ("/assets/",)

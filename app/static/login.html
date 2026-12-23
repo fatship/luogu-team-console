@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>登录 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=18" />
+  <link rel="stylesheet" href="/assets/styles.css?v=47" />
 </head>
 <body class="login-body">
   <main class="login-shell">
@@ -36,7 +36,7 @@
             月历式完成题目与难度分布
           </li>
         </ul>
-        <div class="login-aside-foot">信息学教练工作台 · v0.4</div>
+        <div class="login-aside-foot">信息学教练工作台 · <span id="loginVersion">…</span></div>
       </div>
     </section>
 
@@ -54,6 +54,7 @@
         <div class="login-tabs" role="tablist">
           <button type="button" class="login-tab active" data-mode="student" id="tabStudent">学生登录</button>
           <button type="button" class="login-tab" data-mode="admin" id="tabAdmin">管理员登录</button>
+          <a class="login-tab login-tab-link" href="/parent/login" id="tabParent" title="家长使用孩子开设的家长账号登录">家长登录</a>
         </div>
 
         <!-- 学生登录 -->
@@ -111,6 +112,12 @@
     const $ = (s) => document.querySelector(s);
     const $$ = (s) => Array.from(document.querySelectorAll(s));
 
+    // 登录页版本号：读取服务端当前版本，避免页面里写死过期
+    fetch("/api/version").then(r => r.ok ? r.json() : null).then(v => {
+      const el = $("#loginVersion");
+      if (el && v && v.version) el.textContent = v.version;
+    }).catch(() => {});
+
     function safeNext(fallback) {
       const next = new URLSearchParams(location.search).get("next") || fallback;
       return next.startsWith("/") && !next.startsWith("//") ? next : fallback;
@@ -142,7 +149,7 @@
       }
     }
 
-    $$(".login-tab").forEach(tab => tab.addEventListener("click", () => setMode(tab.dataset.mode, true)));
+    $$(".login-tab[data-mode]").forEach(tab => tab.addEventListener("click", () => setMode(tab.dataset.mode, true)));
 
     $$("[data-toggle]").forEach(btn => btn.addEventListener("click", () => {
       const input = document.getElementById(btn.dataset.toggle);

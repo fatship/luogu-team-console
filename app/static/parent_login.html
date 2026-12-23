@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>家长登录 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=46" />
+  <link rel="stylesheet" href="/assets/styles.css?v=47" />
 </head>
 <body class="login-body">
   <main class="login-shell">
@@ -35,7 +35,7 @@
             兴趣组内做题与积分排名
           </li>
         </ul>
-        <div class="login-aside-foot">信息学教练工作台 · 家长通道</div>
+        <div class="login-aside-foot">信息学教练工作台 · 家长通道 · <span id="loginVersion">…</span></div>
       </div>
     </section>
 
@@ -62,7 +62,8 @@
             <span id="parentBtnText">进入家长中心</span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13.2 5.6-1.4 1.4 5 5H4v2h12.8l-5 5 1.4 1.4 7.4-7.4-7.4-7.4Z" /></svg>
           </button>
-          <p class="login-hint">忘记密码？请让孩子在「学生中心 → 家长账号」中重置。</p>
+          <p class="login-hint">忘记密码？请让孩子在「学生中心 → 信息维护 → 家长账号」中重置。</p>
+          <p class="login-hint"><a href="/login">← 返回学生 / 管理员登录</a></p>
         </form>
       </div>
     </section>
@@ -71,6 +72,11 @@
   <script>
     const $ = (s) => document.querySelector(s);
     const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+    fetch("/api/version").then(r => r.ok ? r.json() : null).then(v => {
+      const el = $("#loginVersion");
+      if (el && v && v.version) el.textContent = v.version;
+    }).catch(() => {});
 
     function safeNext(fallback) {
       const next = new URLSearchParams(location.search).get("next") || fallback;

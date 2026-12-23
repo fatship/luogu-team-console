@@ -447,6 +447,7 @@ button.danger { background: var(--danger); }
   cursor: pointer; transition: background .15s, color .15s, box-shadow .15s;
 }
 .login-tab:hover { color: var(--ink); }
+.login-tab-link { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 .login-tab.active {
   background: #fff; color: var(--brand-ink);
   box-shadow: 0 2px 8px rgba(31,41,51,.08);
