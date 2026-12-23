@@ -1517,6 +1517,26 @@ function bindNotes() {
     $("#noteAlgTreeToggle").textContent = (_algTreeOpen ? "▾" : "▸") + " 从洛谷官方算法分类图添加分类";
     if (_algTreeOpen) renderAlgTree();
   });
+  $("#noteSyncBtn")?.addEventListener("click", async () => {
+    const btn = $("#noteSyncBtn");
+    const msg = $("#noteSyncMsg");
+    btn.disabled = true;
+    btn.textContent = "⏳ 增量检查中…";
+    msg.textContent = "";
+    try {
+      const data = await api("/api/student/question-notes/sync", { method: "POST" });
+      if (!data.ok) { toast(data.detail || "更新失败"); return; }
+      toast(data.message || "更新完成");
+      msg.textContent = data.message || "";
+      await loadNotes();
+    } catch (err) {
+      toast(err.message || "更新失败");
+      msg.textContent = err.message || "";
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🔄 更新我的完成题目";
+    }
+  });
   $("#noteInitTemplates")?.addEventListener("click", async () => {
     const data = await api("/api/student/question-notes/categories/init", { method: "POST" });
     if (!data.ok) { toast(data.detail || "操作失败"); return; }

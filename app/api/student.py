@@ -39,6 +39,7 @@ from ..services import luogu_credentials as credential_service
 from ..services import luogu_contests as luogu_contest_service
 from ..services import parents as parent_service
 from ..services import profile as profile_service
+from ..services import sync as sync_service
 from ..services.clock import CHINA_TZ, to_china
 
 router = APIRouter(prefix="/api/student", tags=["student"])
@@ -928,6 +929,9 @@ async def sync_luogu_contests(
 # 题目分类（学生个人题目知识库）
 # ================================================================
 
+_NOTES_SYNC_COOLDOWN = 30  # 同一学生 30 秒内只允许手动更新一次完成题目
+_LAST_NOTES_SYNC: dict[int, float] = {}
+
 
 class CategoryIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
@@ -1216,6 +1220,59 @@ async def _normalize_archive_links(
                 for l in fallback_links[1:]:
                     await session.delete(l)
     await session.flush()
+
+
+@router.post("/question-notes/sync")
+async def sync_question_notes(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """增量更新「我的完成题目」：按洛谷 uid 拉取近期提交，仅写入新增 record。
+
+    与管理员端同步共用增量策略：预载已有 record_id，按时间倒序翻页，
+    某一页全是旧记录即停止；同一 uid 在多个团队的有效档案共享一次拉取结果。
+    """
+    uid = await _uid_of(session, account)
+    if not uid:
+        raise HTTPException(status_code=400, detail="账号未绑定洛谷 uid")
+    now = time.time()
+    last = _LAST_NOTES_SYNC.get(uid, 0)
+    if now - last < _NOTES_SYNC_COOLDOWN:
+        wait = int(_NOTES_SYNC_COOLDOWN - (now - last)) + 1
+        raise HTTPException(status_code=429, detail=f"请 {wait} 秒后再更新")
+    _LAST_NOTES_SYNC[uid] = now
+
+    members = (
+        await session.scalars(
+            select(Member).where(
+                Member.luogu_uid == uid,
+                Member.left_team.is_(False),
+                Member.graduated.is_(False),
+            )
+        )
+    ).all()
+    if not members:
+        return {
+            "ok": True, "fetched": 0, "added": 0, "pages": 0,
+            "message": "未找到有效的团队成员档案，无法同步",
+        }
+
+    client = await credential_service.client_for_student(session, uid)
+    try:
+        result = await sync_service.sync_uid_submissions(
+            client, session, uid, list(members)
+        )
+    finally:
+        await client.close()
+
+    if result.get("error"):
+        raise HTTPException(status_code=502, detail="洛谷提交记录暂时无法获取，请稍后重试")
+    fetched, added = result["fetched"], result["added"]
+    message = (
+        f"已增量检查 {fetched} 条提交，新增 {added} 条记录"
+        if added else f"已增量检查 {fetched} 条提交，暂无新记录"
+    )
+    return {"ok": True, "fetched": fetched, "added": added, "pages": result["pages"], "message": message}
 
 
 @router.get("/question-notes")

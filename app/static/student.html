@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=52" />
+  <link rel="stylesheet" href="/assets/styles.css?v=53" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -186,10 +186,12 @@
       <section class="panel">
         <h2>题目分类 · 我的题目知识库
           <button class="mini primary" id="noteAddBtn" type="button">＋ 添加题目</button>
+          <button class="mini" id="noteSyncBtn" type="button">🔄 更新我的完成题目</button>
           <button class="mini" id="noteInitTemplates" type="button">一键添加所有分类</button>
           <button class="mini" id="noteManageCats" type="button">管理分类</button>
+          <span class="hint-inline" id="noteSyncMsg"></span>
         </h2>
-        <div class="hint">把做过的题按自己的理解归档，写下思路与踩坑，日后按分类快速回顾。一道题可以属于多个分类，做题感受只有一段。</div>
+        <div class="hint">把做过的题按自己的理解归档，写下思路与踩坑，日后按分类快速回顾。一道题可以属于多个分类，做题感受只有一段。点「更新我的完成题目」会增量检查洛谷近期提交，只补入新记录，不会重复拉取。</div>
         <div id="noteTemplates" class="note-templates hidden"></div>
         <div class="alg-tree-toggle">
           <button class="mini" id="noteAlgTreeToggle" type="button">▸ 从洛谷官方算法分类图添加分类</button>
@@ -289,6 +291,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=52"></script>
+  <script src="/assets/student.js?v=53"></script>
 </body>
 </html>

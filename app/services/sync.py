@@ -215,6 +215,7 @@ async def _ingest_records_batch(
     member: Member,
     records: list[dict],
     known_ids: set[int],
+    upsert_problems: bool = True,
 ) -> None:
     """批量入库提交：一次查出已有行，内存比对后新增/更新，由调用方统一 commit。
 
@@ -252,7 +253,8 @@ async def _ingest_records_batch(
             prev_title or title,
             difficulty if difficulty is not None else prev_diff,
         )
-    await _upsert_problems_batch(session, problem_info)
+    if upsert_problems:
+        await _upsert_problems_batch(session, problem_info)
 
     for rec in records:
         rid = rec.get("id")
@@ -369,6 +371,102 @@ async def sync_member_submissions(
     member.last_sync_at = now
     await session.commit()
     return fetched
+
+
+async def sync_uid_submissions(
+    client: LuoguClient,
+    session: AsyncSession,
+    luogu_uid: int,
+    members: list[Member],
+    limit_pages: int = SYNC_RECORD_PAGE_LIMIT,
+) -> dict:
+    """按洛谷 uid 拉取一次近期提交，增量写入该 uid 名下的所有有效 Member 档案。
+
+    增量策略与 sync_member_submissions 一致：
+    1. 预载各 member 已入库的 record_id；洛谷按时间倒序返回，某一页对全部 member
+       都没有新记录时立即停止翻页（多数情况第 1 页即结束）。
+    2. 同一 uid 跨团队只需请求洛谷一次，新记录批量补题、批量写入各 member。
+    """
+    now = datetime.now(timezone.utc)
+    known: dict[int, set[int]] = {}
+    for m in members:
+        known[m.id] = set(
+            (
+                await session.scalars(
+                    select(Submission.record_id).where(Submission.member_id == m.id)
+                )
+            ).all()
+        )
+
+    fetched = 0
+    pages = 0
+    last_submit: datetime | None = None
+    new_records: list[dict] = []
+    seen_ids: set[int] = set()
+    first_page_error: str | None = None
+
+    for page in range(1, limit_pages + 1):
+        try:
+            data = await client.get_record_list(uid=luogu_uid, page=page)
+        except Exception as exc:  # noqa: BLE001 - 单页失败不应中断已拿到的数据
+            if page == 1:
+                first_page_error = str(exc)
+            break
+        records = data.get("records") or {}
+        result = records.get("result") or []
+        if not result:
+            break
+        pages = page
+
+        page_has_new = False
+        for rec in result:
+            rid = rec.get("id")
+            if rid is None:
+                continue
+            rid = int(rid)
+            if rid in seen_ids:
+                continue
+            seen_ids.add(rid)
+            fetched += 1
+            st = _ts(rec.get("submitTime") or rec.get("time"))
+            if st and (last_submit is None or st > last_submit):
+                last_submit = st
+            if any(rid not in ids for ids in known.values()):
+                new_records.append(rec)
+                page_has_new = True
+
+        if not page_has_new or len(result) < 20:
+            break
+
+    if first_page_error:
+        return {"fetched": 0, "added": 0, "pages": 0, "error": first_page_error}
+
+    # 多个 member 共享同一批新记录：题目信息只补一次，避免同会话内重复 INSERT problems
+    problem_info: dict[str, tuple[str, int | None]] = {}
+    for rec in new_records:
+        problem = rec.get("problem") or {}
+        pid = problem.get("pid") or rec.get("pid") or ""
+        if not pid:
+            continue
+        title = problem.get("name") or problem.get("title") or ""
+        difficulty = problem.get("difficulty")
+        prev_title, prev_diff = problem_info.get(pid, ("", None))
+        problem_info[pid] = (
+            prev_title or title,
+            difficulty if difficulty is not None else prev_diff,
+        )
+    await _upsert_problems_batch(session, problem_info)
+    await session.flush()
+
+    before = sum(len(ids) for ids in known.values())
+    for m in members:
+        await _ingest_records_batch(session, m, new_records, known[m.id], upsert_problems=False)
+        if fetched:
+            m.last_submit_at = last_submit
+        m.last_sync_at = now
+    added = sum(len(ids) for ids in known.values()) - before
+    await session.commit()
+    return {"fetched": fetched, "added": added, "pages": pages, "error": None}
 
 
 async def sync_contest(
