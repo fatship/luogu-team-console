@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api.activities import router as activities_router
 from .api.auth import COOKIE_NAME as ADMIN_COOKIE, router as auth_router
 from .api.parent import COOKIE_NAME as PARENT_COOKIE, router as parent_router
 from .api.routes import CURRENT_ADMIN_ID, CURRENT_TEAM_ID, router
@@ -173,6 +174,7 @@ app.include_router(student_router)
 app.include_router(router)
 app.include_router(settings_router)
 app.include_router(parent_router)
+app.include_router(activities_router)
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"

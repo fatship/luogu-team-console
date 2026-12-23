@@ -16,6 +16,20 @@ from datetime import datetime, timedelta, timezone
 CHINA_TZ = timezone(timedelta(hours=8))
 
 
+def to_utc_naive(dt: datetime | None) -> datetime | None:
+    """把 aware / naive 时间统一成 UTC naive，便于与 SQLite 中的 DateTime 比较。"""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def utc_naive_now() -> datetime:
+    """当前 UTC 时间（naive，与库内 DateTime 口径一致）。"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def to_china(dt: datetime | None) -> datetime | None:
     """把 UTC 时间（naive 或 aware）转成北京时间（aware, UTC+8）。"""
     if dt is None:

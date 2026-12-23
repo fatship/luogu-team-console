@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>家长中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=56" />
+  <link rel="stylesheet" href="/assets/styles.css?v=57" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -23,6 +23,7 @@
     <button class="nav-btn" data-tab="notes">📝 整理与反思</button>
     <button class="nav-btn" data-tab="contests">🏆 比赛成绩</button>
     <button class="nav-btn" data-tab="groups">🎓 兴趣组排名</button>
+    <button class="nav-btn" data-tab="activities">📋 活动与请假</button>
   </nav>
 
   <main class="container">
@@ -157,8 +158,18 @@
         <div id="groupList"></div>
       </section>
     </section>
+
+    <!-- 活动与请假 -->
+    <section class="page hidden" id="tab-activities">
+      <section class="panel">
+        <h2>兴趣组活动与请假 <span class="hint-inline" id="activitySummary"></span></h2>
+        <div class="hint">孩子无法正常登录学生中心签到时，可在签到有效时间内由家长代为提交事假或病假。活动签到结束后，未签到且未请假的记录由指导老师登记原因。</div>
+        <div id="activityList" class="activity-list">加载中…</div>
+      </section>
+    </section>
   </main>
 
-  <script src="/assets/parent.js?v=56"></script>
+  <div id="toast" class="toast hidden"></div>
+  <script src="/assets/parent.js?v=57"></script>
 </body>
 </html>

@@ -1168,16 +1168,22 @@ async function openGroupDashboard(id, name, tab = "learn") {
   panel.classList.remove("hidden");
   $("#groupDash").innerHTML = `<div class="hint">加载中…</div>`;
   panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (_currentGroupId !== id) {
+    _activityDetail = null;
+    stopActivityPoll();
+  }
   _currentGroupId = id;
   _groupTab = tab;
-  const [learn, contest, official] = await Promise.all([
+  const [learn, contest, official, activities] = await Promise.all([
     api(`/groups/${id}/dashboard?low_days=14`),
     api(`/groups/${id}/contests`),
     api(`/groups/${id}/luogu-contests`),
+    api(`/groups/${id}/activities`),
   ]);
   _groupLearnData = learn;
   _groupContestData = contest;
   _groupOfficialData = official;
+  _groupActivitiesData = activities;
   renderGroupDash();
 }
 
@@ -1188,16 +1194,226 @@ function renderGroupDash() {
       <button class="tab ${_groupTab === 'learn' ? 'active' : ''}" onclick="switchGroupTab('learn')">📈 学习概览</button>
       <button class="tab ${_groupTab === 'contest' ? 'active' : ''}" onclick="switchGroupTab('contest')">🏆 团队比赛统计</button>
       <button class="tab ${_groupTab === 'official' ? 'active' : ''}" onclick="switchGroupTab('official')">🥇 官方比赛参与</button>
+      <button class="tab ${_groupTab === 'activities' ? 'active' : ''}" onclick="switchGroupTab('activities')">📋 活动与签到</button>
     </div>`;
   $("#groupDash").innerHTML = tabs + `<div id="groupTabContent"></div>`;
   if (_groupTab === "learn") renderGroupLearn(_groupLearnData);
   else if (_groupTab === "contest") renderGroupContest(_groupContestData);
-  else renderGroupOfficial(_groupOfficialData);
+  else if (_groupTab === "official") renderGroupOfficial(_groupOfficialData);
+  else renderGroupActivities();
 }
 
 function switchGroupTab(tab) {
+  stopActivityPoll();
   _groupTab = tab;
   renderGroupDash();
+}
+
+// ---------- 兴趣组活动与签到 ----------
+let _groupActivitiesData = null;
+let _activityDetail = null;
+let _activityPollTimer = null;
+
+function stopActivityPoll() {
+  if (_activityPollTimer) { clearInterval(_activityPollTimer); _activityPollTimer = null; }
+}
+
+function activityStatusTag(status) {
+  const cls = status === "open" ? "ok" : status === "closed" ? "muted" : "info";
+  const txt = { draft: "未开始签到", open: "签到中", closed: "签到已结束" }[status] || status;
+  return `<span class="tag ${cls}">${esc(txt)}</span>`;
+}
+
+function checkinStatusTag(status) {
+  const cls = { present: "ok", personal_leave: "warning", sick_leave: "warning", unexcused: "danger", pending: "muted" }[status] || "muted";
+  const txt = { present: "✓ 已签到", personal_leave: "事假", sick_leave: "病假", unexcused: "未请假", pending: "待处理" }[status] || status;
+  return `<span class="tag ${cls}">${esc(txt)}</span>`;
+}
+
+function renderGroupActivities() {
+  const data = _groupActivitiesData || {};
+  const list = data.activities || [];
+  const box = $("#groupTabContent");
+  if (!box) return;
+  box.innerHTML = `
+    <div class="panel">
+      <h3 style="margin:0 0 10px;font-size:14px">新建活动</h3>
+      <div class="auto-sync-row">
+        <input id="actTitle" placeholder="活动名称（如：周末算法训练）" style="width:220px" />
+        <input type="date" id="actDate" value="${(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; })()}" />
+        <input type="time" id="actTime" value="14:00" />
+        <span>持续</span><input type="number" id="actDuration" value="90" min="5" max="1440" style="width:80px" /><span>分钟</span>
+        <button class="mini primary" id="actCreateBtn" type="button">＋ 新建活动</button>
+      </div>
+      <div class="hint">签到由老师手动开启，可设置签到有效时长（分钟）；学生登录学生中心会自动弹窗签到，学生无法签到时家长可在家长端请假。</div>
+    </div>
+    <div class="panel">
+      <h3 style="margin:0 0 10px;font-size:14px">活动列表 <span class="hint-inline" id="actListHint">${list.length} 场</span></h3>
+      <div id="actList">${list.length ? list.map(a => {
+        const c = a.counts || {};
+        return `<div class="row-item admin-row" data-act-id="${a.id}">
+          <div>
+            <div class="name">${esc(a.title)} ${activityStatusTag(a.status)}</div>
+            <div class="sub">${esc(a.activity_date)} ${esc(a.start_time)} · 持续 ${a.duration_minutes} 分钟` +
+              (a.checkin_minutes ? ` · 签到有效 ${a.checkin_minutes} 分钟` : "") + `</div>
+            <div class="sub">已签到 ${c.present || 0} · 事假 ${c.personal_leave || 0} · 病假 ${c.sick_leave || 0} · 未请假 ${c.unexcused || 0} · 待处理 ${c.pending || 0}（共 ${c.total || 0} 人）</div>
+          </div>
+          <div class="spacer"></div>
+          <div class="btn-row">
+            <button class="mini" data-act-action="view" data-id="${a.id}">签到明细 / 矩阵</button>
+            ${a.status !== "closed" ? `<input type="number" class="act-minutes" data-id="${a.id}" value="${a.checkin_minutes || 15}" min="1" max="480" title="签到有效分钟数" style="width:66px" />
+            <button class="mini primary" data-act-action="start" data-id="${a.id}">${a.status === "open" ? "重新设置签到" : "设置开始签到"}</button>
+            <button class="mini danger" data-act-action="close" data-id="${a.id}">结束签到</button>` : ""}
+          </div>
+        </div>`;
+      }).join("") : `<div class="hint">暂无活动。先在上方新建一场活动。</div>`}</div>
+    </div>
+    <div class="panel hidden" id="actDetailPanel">
+      <h3 style="margin:0 0 10px;font-size:14px">签到明细 <button class="mini" id="actRefreshBtn" type="button">刷新</button>
+        <button class="mini" id="actMatrixBtn" type="button">查看签到矩阵</button>
+        <button class="mini" id="actDetailClose" type="button">收起</button></h3>
+      <div id="actDetailMeta" class="hint"></div>
+      <div class="table-wrap" style="margin-top:10px">
+        <table class="student-table">
+          <thead><tr><th>姓名</th><th>洛谷用户名</th><th>签到状态</th><th>来源</th><th>签到时间</th><th>IP 地址</th><th>MAC 地址</th><th>缺席原因设置</th></tr></thead>
+          <tbody id="actCheckinBody"></tbody>
+        </table>
+      </div>
+      <div id="actMatrixBox" class="hidden" style="margin-top:14px"></div>
+    </div>`;
+  bindActivityPanel();
+  if (_activityDetail) renderActivityDetail(_activityDetail);
+}
+
+function bindActivityPanel() {
+  $("#actCreateBtn")?.addEventListener("click", async () => {
+    const payload = {
+      title: $("#actTitle").value.trim(),
+      activity_date: $("#actDate").value,
+      start_time: $("#actTime").value,
+      duration_minutes: Number($("#actDuration").value || 90),
+    };
+    if (!payload.activity_date || !payload.start_time) { toast("请填写日期和开始时间"); return; }
+    const data = await api(`/groups/${_currentGroupId}/activities`, {
+      method: "POST", body: JSON.stringify(payload),
+    });
+    toast(data.message || (data.ok ? "活动已创建" : "创建失败"));
+    if (data.ok) await reloadGroupActivities();
+  });
+  $$("[data-act-action]").forEach(btn => btn.addEventListener("click", async () => {
+    const id = Number(btn.dataset.id);
+    const action = btn.dataset.actAction;
+    if (action === "view") { await loadActivityDetail(id); return; }
+    if (action === "start") {
+      const mins = Number(document.querySelector(`.act-minutes[data-id="${id}"]`)?.value || 15);
+      const data = await api(`/activities/${id}/start-checkin`, {
+        method: "POST", body: JSON.stringify({ checkin_minutes: mins }),
+      });
+      toast(data.message || (data.ok ? "已开启签到" : "操作失败"));
+      if (data.ok) { await reloadGroupActivities(); await loadActivityDetail(id); }
+    } else if (action === "close") {
+      const data = await api(`/activities/${id}/close`, { method: "POST" });
+      toast(data.message || (data.ok ? "签到已结束" : "操作失败"));
+      if (data.ok) { await reloadGroupActivities(); await loadActivityDetail(id); }
+    }
+  }));
+  $("#actRefreshBtn")?.addEventListener("click", () => _activityDetail && loadActivityDetail(_activityDetail.activity.id));
+  $("#actDetailClose")?.addEventListener("click", () => {
+    $("#actDetailPanel").classList.add("hidden");
+    stopActivityPoll();
+  });
+  $("#actMatrixBtn")?.addEventListener("click", () => {
+    const box = $("#actMatrixBox");
+    box.classList.toggle("hidden");
+    if (!box.classList.contains("hidden")) loadActivityMatrix();
+  });
+}
+
+async function reloadGroupActivities() {
+  const data = await api(`/groups/${_currentGroupId}/activities`);
+  _groupActivitiesData = data;
+  if (_groupTab === "activities") renderGroupActivities();
+}
+
+async function loadActivityDetail(id) {
+  const data = await api(`/activities/${id}`);
+  _activityDetail = data;
+  renderActivityDetail(data);
+  stopActivityPoll();
+  if (data.activity?.status === "open") {
+    _activityPollTimer = setInterval(() => loadActivityDetail(id), 5000);
+  }
+}
+
+function renderActivityDetail(data) {
+  const panel = $("#actDetailPanel");
+  if (!panel) return;
+  panel.classList.remove("hidden");
+  const a = data.activity || {};
+  const c = a.counts || {};
+  $("#actDetailMeta").innerHTML =
+    `<b>${esc(a.title)}</b> ${activityStatusTag(a.status)} · ${esc(a.activity_date)} ${esc(a.start_time)} · ` +
+    `已签到 ${c.present || 0} / ${c.total || 0} · 事假 ${c.personal_leave || 0} · 病假 ${c.sick_leave || 0} · 未请假 ${c.unexcused || 0} · 待处理 ${c.pending || 0}` +
+    (a.checkin_deadline_at ? ` · 签到截止 ${esc(fmtTime(a.checkin_deadline_at))}` : "");
+
+  const closed = a.status === "closed";
+  $("#actCheckinBody").innerHTML = (data.checkins || []).map(row => `
+    <tr>
+      <td>${esc(row.name || "—")} <span class="hint-inline">${esc(row.grade)} ${esc(row.class_name)}</span></td>
+      <td>${esc(row.luogu_name || row.luogu_uid)}</td>
+      <td>${checkinStatusTag(row.status)}</td>
+      <td>${esc(row.source_label || "—")}</td>
+      <td>${esc(row.checkin_at ? fmtTime(row.checkin_at) : "—")}</td>
+      <td>${esc(row.ip_address || "—")}</td>
+      <td>${esc(row.mac_address || "—")}</td>
+      <td>${closed ? `
+        <select class="act-absence-select" data-cid="${row.id}" ${row.status === "present" ? "disabled" : ""}>
+          <option value="">— 选择原因 —</option>
+          <option value="personal_leave" ${row.status === "personal_leave" ? "selected" : ""}>事假</option>
+          <option value="sick_leave" ${row.status === "sick_leave" ? "selected" : ""}>病假</option>
+          <option value="unexcused" ${row.status === "unexcused" ? "selected" : ""}>未请假</option>
+        </select>` : `<span class="hint">签到结束后设置</span>`}</td>
+    </tr>`).join("") || `<tr><td colspan="8" class="hint">暂无签到记录，点「设置开始签到」后会自动生成组员名册。</td></tr>`;
+
+  $$(".act-absence-select").forEach(sel => sel.addEventListener("change", async () => {
+    const status = sel.value;
+    if (!status) return;
+    const note = prompt("备注说明（可选）：", "") || "";
+    const data = await api(`/activities/${a.id}/checkins/${sel.dataset.cid}`, {
+      method: "PUT", body: JSON.stringify({ status, note }),
+    });
+    toast(data.message || (data.ok ? "已保存" : "保存失败"));
+    if (data.ok) await loadActivityDetail(a.id);
+  }));
+  if (!$("#actMatrixBox").classList.contains("hidden")) loadActivityMatrix();
+}
+
+async function loadActivityMatrix() {
+  const box = $("#actMatrixBox");
+  if (!box) return;
+  const data = await api(`/groups/${_currentGroupId}/activity-matrix`);
+  const acts = data.activities || [];
+  const students = data.students || [];
+  const cells = data.cells || {};
+  if (!acts.length) { box.innerHTML = `<div class="hint">暂无活动，无法生成签到矩阵。</div>`; return; }
+  box.innerHTML = `
+    <div class="hint" style="margin-bottom:8px">签到矩阵：行=学生，列=活动。✓ 已签到 / 事 事假 / 病 病假 / 未 未请假 / — 待处理。</div>
+    <div class="table-wrap"><table class="student-table">
+      <thead><tr><th>学生</th>${acts.map(a => `<th title="${esc(a.title)} · ${esc(a.activity_date)}">${esc(a.activity_date.slice(5))}<br><span class="hint-inline">${esc(a.start_time)}</span></th>`).join("")}<th>出勤次数</th></tr></thead>
+      <tbody>${students.map(s => {
+        const row = cells[String(s.luogu_uid)] || {};
+        let present = 0;
+        const tds = acts.map(a => {
+          const cell = row[String(a.id)] || {};
+          const st = cell.status || "pending";
+          if (st === "present") present++;
+          const txt = { present: "✓", personal_leave: "事", sick_leave: "病", unexcused: "未", pending: "—" }[st] || "—";
+          const cls = { present: "ok", personal_leave: "warning", sick_leave: "warning", unexcused: "danger", pending: "muted" }[st] || "muted";
+          return `<td><span class="tag ${cls}" title="${esc(cell.label || "")}${cell.note ? " · " + esc(cell.note) : ""}">${txt}</span></td>`;
+        }).join("");
+        return `<tr><td>${esc(s.name || s.luogu_name || s.luogu_uid)}</td>${tds}<td>${present} / ${acts.length}</td></tr>`;
+      }).join("")}</tbody>
+    </table></div>`;
 }
 
 const GROUP_STATUS_CLASS = { "积极": "ok", "待提升": "warning", "消极练习": "danger", "无自主练习": "grad" };

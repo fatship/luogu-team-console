@@ -83,6 +83,7 @@ function showTab(tab) {
   if (tab === "notes") loadNotes();
   if (tab === "apply" || tab === "awards") loadAwards();
   if (tab === "awards") loadContentScore();
+  if (tab === "activities") loadStudentActivities(false);
 }
 
 // ---------- 首次设置 ----------
@@ -1621,10 +1622,14 @@ async function init() {
   loadAwards();
   $$("#studentNav .nav-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
   bindNotes();
+  bindStudentActivities();
   showTab("info");
   CURRENT_MONTH = currentMonth();
   loadProfile();
   loadCompleted(CURRENT_MONTH);
+  // 登录后自动弹出待签到提示；驻留页面期间也定时检查新开启的签到
+  loadStudentActivities(true);
+  setInterval(() => loadStudentActivities(true), 60000);
 }
 
 init();
@@ -1720,5 +1725,168 @@ function bindParentAccounts() {
     }
     err.textContent = data.detail || data.message || "开通失败";
     err.classList.remove("hidden");
+  });
+}
+
+// ---------- 兴趣组活动签到 ----------
+let _activityDismissed = new Set();
+let _activityPopupOpen = false;
+let _activityPopupQueue = [];
+let _activityPopupCurrent = null;
+
+function actTime(dt) {
+  if (!dt) return "—";
+  const raw = String(dt);
+  const iso = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw + "Z";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return raw;
+  return d.toLocaleString("zh-CN", { hour12: false });
+}
+
+function actStatusTag(status, label) {
+  const map = {
+    present: ["已签到", "#166534", "#dcfce7"],
+    personal_leave: ["事假", "#92400e", "#fef3c7"],
+    sick_leave: ["病假", "#92400e", "#fef3c7"],
+    unexcused: ["未请假", "#991b1b", "#fee2e2"],
+    pending: ["待处理", "#6b7280", "#f3f4f6"],
+  };
+  const [text, color, bg] = map[status] || [label || status, "#6b7280", "#f3f4f6"];
+  return `<span style="display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;color:${color};background:${bg}">${esc(text)}</span>`;
+}
+
+function renderActivityPending(list) {
+  const box = $("#activityPendingBox");
+  const sum = $("#activityPendingSummary");
+  if (!box) return;
+  if (sum) sum.textContent = list.length ? `${list.length} 项待签到` : "暂无待签到活动";
+  if (!list.length) {
+    box.innerHTML = `<div class="hint">当前没有开启签到的活动。</div>`;
+    return;
+  }
+  box.innerHTML = list.map(a => `
+    <div class="activity-pending-item">
+      <div>
+        <b>${esc(a.title)}</b>
+        <span class="hint-inline">${esc(a.group_name)} · ${esc(a.activity_date)} ${esc(a.start_time)} · 签到有效 ${a.checkin_minutes} 分钟</span>
+        <div class="hint">截止时间：${esc(actTime(a.checkin_deadline_at))}</div>
+      </div>
+      <button class="mini primary" type="button" data-act-checkin="${a.activity_id}">立即签到</button>
+    </div>`).join("");
+  $$("[data-act-checkin]").forEach(btn => btn.addEventListener("click", () => {
+    const item = list.find(x => x.activity_id === Number(btn.dataset.actCheckin));
+    if (item) openActivityPopup(item);
+  }));
+}
+
+function renderActivityHistory(items) {
+  const sum = $("#activityHistorySummary");
+  const body = $("#activityHistoryBody");
+  if (!body) return;
+  if (sum) sum.textContent = `${items.length} 条`;
+  body.innerHTML = items.length ? items.map(a => `
+    <tr>
+      <td>${esc(a.title)}</td>
+      <td>${esc(a.group_name)}</td>
+      <td>${esc(a.activity_date)}</td>
+      <td>${esc(a.start_time)}</td>
+      <td>${actStatusTag(a.status, a.status_label)}</td>
+      <td>${esc(actTime(a.checkin_at))}</td>
+    </tr>`).join("") : `<tr><td colspan="6" class="hint">暂无活动签到记录。</td></tr>`;
+}
+
+function openActivityPopup(item) {
+  _activityPopupCurrent = item;
+  const err = $("#actModalError");
+  err.classList.add("hidden");
+  $("#actModalTitle").textContent = "📋 兴趣组活动签到";
+  $("#actModalBody").innerHTML = `
+    <div class="act-popup-info">
+      <div class="act-popup-title">${esc(item.title)}</div>
+      <div class="hint">${esc(item.group_name)} · ${esc(item.activity_date)} ${esc(item.start_time)} · 活动时长 ${item.duration_minutes} 分钟</div>
+      <div class="hint">签到有效 ${item.checkin_minutes} 分钟，截止 ${esc(actTime(item.checkin_deadline_at))}</div>
+    </div>
+    <label class="act-popup-label" for="actMacInput">主机 MAC 地址（可选）</label>
+    <input id="actMacInput" placeholder="如 00:1A:2B:3C:4D:5E，可留空由服务器自动识别" autocomplete="off" />
+    <div class="hint" style="margin-top:6px">签到将记录你的登录 IP 与主机 MAC。浏览器出于隐私限制无法直接读取 MAC，同网段时服务器会尝试从 ARP 表自动反查；如未识别，可手动填写，或留空由指导老师核验。</div>
+    <div class="hint" style="margin-top:6px">如果设备无法完成签到，请家长登录家长中心代为提交请假。</div>`;
+  $("#activityCheckinModal").classList.remove("hidden");
+  _activityPopupOpen = true;
+}
+
+function closeActivityPopup() {
+  $("#activityCheckinModal").classList.add("hidden");
+  _activityPopupOpen = false;
+  _activityPopupCurrent = null;
+  const next = _activityPopupQueue.shift();
+  if (next) setTimeout(() => openActivityPopup(next), 300);
+}
+
+async function submitActivityCheckin() {
+  const item = _activityPopupCurrent;
+  if (!item) return;
+  const btn = $("#actModalSubmit");
+  const err = $("#actModalError");
+  err.classList.add("hidden");
+  btn.disabled = true;
+  btn.textContent = "签到中…";
+  try {
+    const mac = ($("#actMacInput")?.value || "").trim();
+    const data = await api(`/api/student/activities/${item.activity_id}/checkin`, {
+      method: "POST",
+      body: JSON.stringify({ mac_address: mac }),
+    });
+    if (data.ok) {
+      const macText = data.mac_address ? ` · MAC ${data.mac_address}` : "";
+      toast(`${data.message || "签到成功"}（IP ${data.ip_address || "—"}${macText}）`);
+      _activityDismissed.add(item.activity_id);
+      closeActivityPopup();
+      await loadStudentActivities();
+      return;
+    }
+    err.textContent = data.detail || data.message || "签到失败";
+    err.classList.remove("hidden");
+  } catch (e) {
+    err.textContent = e.message || "签到失败";
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "立即签到";
+  }
+}
+
+async function loadStudentActivities(autoPopup = false) {
+  try {
+    const [p, h] = await Promise.all([
+      api("/api/student/activities/pending"),
+      api("/api/student/activities"),
+    ]);
+    const pending = p.pending || [];
+    renderActivityPending(pending);
+    renderActivityHistory(h.items || []);
+    if (autoPopup && !_activityPopupOpen) {
+      const fresh = pending.filter(a => !_activityDismissed.has(a.activity_id));
+      if (fresh.length) {
+        _activityPopupQueue = fresh.slice(1);
+        openActivityPopup(fresh[0]);
+      }
+    }
+  } catch (e) {
+    const box = $("#activityPendingBox");
+    if (box) box.innerHTML = `<div class="hint">活动签到加载失败：${esc(e.message || "请稍后重试")}</div>`;
+  }
+}
+
+function bindStudentActivities() {
+  $("#actModalLater")?.addEventListener("click", () => {
+    if (_activityPopupCurrent) _activityDismissed.add(_activityPopupCurrent.activity_id);
+    closeActivityPopup();
+  });
+  $("#actModalSubmit")?.addEventListener("click", submitActivityCheckin);
+  $("#activityCheckinModal")?.addEventListener("click", (e) => {
+    if (e.target.id === "activityCheckinModal") {
+      if (_activityPopupCurrent) _activityDismissed.add(_activityPopupCurrent.activity_id);
+      closeActivityPopup();
+    }
   });
 }

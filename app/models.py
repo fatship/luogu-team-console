@@ -664,3 +664,69 @@ class AutoSyncConfig(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
     )
+
+
+class GroupActivity(Base):
+    """兴趣组活动与签到。
+
+    日期与时间均按北京时间记录：activity_date=YYYY-MM-DD，start_time=HH:MM。
+    status: draft（未开启签到）/ open（签到中）/ closed（签到已结束）。
+    """
+
+    __tablename__ = "group_activities"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("interest_groups.id"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), default="")
+    activity_date: Mapped[str] = mapped_column(String(10), index=True)
+    start_time: Mapped[str] = mapped_column(String(5), default="")
+    duration_minutes: Mapped[int] = mapped_column(Integer, default=90)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    checkin_minutes: Mapped[int] = mapped_column(Integer, default=15)
+    checkin_started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    checkin_deadline_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_by: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("admins.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class ActivityCheckin(Base):
+    """活动签到明细：按 (activity_id, luogu_uid) 唯一，按人而非按档案去重。
+
+    status: pending（未签到待教师处理）/ present（已签到）/ personal_leave（事假）
+            / sick_leave（病假）/ unexcused（未请假）。
+    source: student / parent / teacher / system。
+    """
+
+    __tablename__ = "activity_checkins"
+    __table_args__ = (
+        UniqueConstraint(
+            "activity_id", "luogu_uid", name="uq_activity_checkin_uid"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    activity_id: Mapped[int] = mapped_column(
+        ForeignKey("group_activities.id"), index=True
+    )
+    luogu_uid: Mapped[int] = mapped_column(Integer, index=True)
+    student_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("students.id"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    source: Mapped[str] = mapped_column(String(20), default="system")
+    ip_address: Mapped[str] = mapped_column(String(64), default="")
+    mac_address: Mapped[str] = mapped_column(String(32), default="")
+    checkin_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )

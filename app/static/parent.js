@@ -43,6 +43,14 @@ function esc(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+function toast(msg) {
+  const t = $("#toast");
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.remove("hidden");
+  setTimeout(() => t.classList.add("hidden"), 2800);
+}
+
 function fmtTime(dt) {
   if (!dt) return "—";
   const raw = String(dt);
@@ -87,6 +95,7 @@ function showTab(tab) {
   if (tab === "notes") loadNotes();
   if (tab === "contests") loadContests();
   if (tab === "groups") loadGroups();
+  if (tab === "activities") loadParentActivities();
 }
 
 async function loadMe() {
@@ -433,5 +442,88 @@ $("#logoutParent").addEventListener("click", async () => {
     return;
   }
   const hash = location.hash.replace("#", "");
-  showTab(["overview", "completed", "notes", "contests", "groups"].includes(hash) ? hash : "overview");
+  showTab(["overview", "completed", "notes", "contests", "groups", "activities"].includes(hash) ? hash : "overview");
 })();
+
+// ---------- 活动与请假 ----------
+let PARENT_ACTIVITIES = [];
+
+function parentActStatusTag(status, label) {
+  const map = {
+    present: ["已签到", "#166534", "#dcfce7"],
+    personal_leave: ["事假", "#92400e", "#fef3c7"],
+    sick_leave: ["病假", "#92400e", "#fef3c7"],
+    unexcused: ["未请假", "#991b1b", "#fee2e2"],
+    pending: ["待处理", "#6b7280", "#f3f4f6"],
+  };
+  const [text, color, bg] = map[status] || [label || status, "#6b7280", "#f3f4f6"];
+  return `<span style="display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;color:${color};background:${bg}">${esc(text)}</span>`;
+}
+
+function renderParentActivities(items) {
+  const box = $("#activityList");
+  const sum = $("#activitySummary");
+  if (!box) return;
+  if (sum) sum.textContent = `${items.length} 场活动`;
+  if (!items.length) {
+    box.innerHTML = `<div class="hint">孩子所在兴趣组暂无活动记录。</div>`;
+    return;
+  }
+  box.innerHTML = items.map(a => {
+    const canLeave = a.status === "open" && a.my_status !== "present";
+    const leaveForm = canLeave ? `
+      <div class="act-leave-row">
+        <select class="act-leave-type" data-leave-type="${a.activity_id}">
+          <option value="sick_leave">病假</option>
+          <option value="personal_leave">事假</option>
+        </select>
+        <input class="act-leave-note" data-leave-note="${a.activity_id}" placeholder="请假说明（可选）" maxlength="200" />
+        <button class="mini primary" type="button" data-leave-submit="${a.activity_id}">提交请假</button>
+      </div>` : "";
+    return `
+      <div class="act-parent-item">
+        <div class="act-parent-head">
+          <b>${esc(a.title)}</b>
+          <span class="tag">${esc(a.group_name)}</span>
+          <span class="tag muted">${esc(a.status_label)}</span>
+          <div class="spacer"></div>
+          ${parentActStatusTag(a.my_status, a.my_status_label)}
+        </div>
+        <div class="hint">
+          ${esc(a.activity_date)} ${esc(a.start_time)} · 时长 ${a.duration_minutes} 分钟
+          ${a.checkin_deadline_at ? ` · 签到截止 ${esc(fmtTime(a.checkin_deadline_at))}` : ""}
+          ${a.source_label ? ` · ${esc(a.source_label)}` : ""}
+          ${a.note ? ` · 说明：${esc(a.note)}` : ""}
+        </div>
+        ${leaveForm}
+      </div>`;
+  }).join("");
+  $$("[data-leave-submit]").forEach(btn => btn.addEventListener("click", async () => {
+    const id = Number(btn.dataset.leaveSubmit);
+    const status = document.querySelector(`[data-leave-type="${id}"]`)?.value || "sick_leave";
+    const note = (document.querySelector(`[data-leave-note="${id}"]`)?.value || "").trim();
+    btn.disabled = true;
+    try {
+      const data = await api(`/activities/${id}/leave`, {
+        method: "POST",
+        body: JSON.stringify({ status, note }),
+      });
+      toast(data.message || "请假已提交");
+      await loadParentActivities();
+    } catch (e) {
+      alert(e.message || "请假提交失败");
+      btn.disabled = false;
+    }
+  }));
+}
+
+async function loadParentActivities() {
+  try {
+    const data = await api("/activities");
+    PARENT_ACTIVITIES = data.items || [];
+    renderParentActivities(PARENT_ACTIVITIES);
+  } catch (err) {
+    const box = $("#activityList");
+    if (box) box.innerHTML = `<div class="hint">活动加载失败：${esc(err.message)}</div>`;
+  }
+}

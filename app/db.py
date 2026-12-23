@@ -533,6 +533,8 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     ("v0.14.0", lambda c: None),
     # v0.14.3：每日自动增量更新配置表（auto_sync_configs）由 create_all 自动建表。
     ("v0.14.3", lambda c: None),
+    # v0.16.0：兴趣组活动与签到表（group_activities / activity_checkins）由 create_all 自动建表。
+    ("v0.16.0", lambda c: None),
 ]
 
 
