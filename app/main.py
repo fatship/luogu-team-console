@@ -210,8 +210,8 @@ async def student_setup_page() -> FileResponse:
 
 @app.get("/parent/login")
 async def parent_login_page() -> FileResponse:
-    """家长登录页。"""
-    return FileResponse(STATIC_DIR / "parent_login.html")
+    """家长登录入口：与学生登录合并为同一页面（共用表单 + 「进入家长中心」按钮）。"""
+    return FileResponse(STATIC_DIR / "login.html")
 
 
 @app.get("/parent")

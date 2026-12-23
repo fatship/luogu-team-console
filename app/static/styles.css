@@ -496,6 +496,17 @@ button.danger { background: var(--danger); }
 .login-submit:active { transform: translateY(0); }
 .login-submit:disabled { opacity: .7; cursor: not-allowed; transform: none; }
 .login-submit.loading svg { display: none; }
+.login-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.login-actions .login-submit { margin-top: 0; }
+.login-submit-parent {
+  background: linear-gradient(100deg, #0d9488, #0891b2);
+  box-shadow: 0 8px 20px rgba(8,145,178,.22);
+}
+.login-submit-parent:hover { box-shadow: 0 12px 26px rgba(8,145,178,.30); }
+.login-hint { margin: 12px 0 0; font-size: 12px; line-height: 1.7; color: #64748b; }
+.login-admin-link { text-align: center; }
+.login-admin-link a { color: var(--brand-ink, #2563eb); text-decoration: none; font-weight: 600; }
+.login-admin-link a:hover { text-decoration: underline; }
 
 /* ---- 学生中心 ---- */
 .student-body .container { max-width: 1280px; }
