@@ -17,6 +17,7 @@ from .api.settings import router as settings_router
 from .api.student import COOKIE_NAME as STUDENT_COOKIE, router as student_router
 from .db import async_session, init_db
 from .services import auth as auth_service
+from .services import auto_sync as auto_sync_service
 from .services import parents as parent_service
 
 app = FastAPI(title="洛谷多团队管理控制台", version="0.4.0")
@@ -180,6 +181,12 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 @app.on_event("startup")
 async def _startup() -> None:
     await init_db()
+    auto_sync_service.start_loop()
+
+
+@app.on_event("shutdown")
+async def _shutdown() -> None:
+    auto_sync_service.stop_loop()
 
 
 @app.get("/login")

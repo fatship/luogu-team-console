@@ -20,11 +20,13 @@ from ..models import (
     Admin,
     AdminCredential,
     AdminSession,
+    AutoSyncConfig,
     InterestGroup,
     Team,
     utcnow,
 )
 from ..services import auth as auth_service
+from ..services import auto_sync as auto_sync_service
 from ..services import luogu_credentials as credential_service
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -324,6 +326,45 @@ async def delete_admin(
     cred = await credential_service.get_credential(session, target.id)
     if cred is not None:
         await session.delete(cred)
+    await session.execute(
+        delete(AutoSyncConfig).where(AutoSyncConfig.admin_id == target.id)
+    )
     await session.delete(target)
     await session.commit()
     return {"ok": True, "message": f"管理员账号 {target.username} 已删除"}
+
+
+# ---------- 每日自动增量更新设置 ----------
+
+
+class AutoSyncIn(BaseModel):
+    enabled: bool = True
+    window_start: str = Field(default=auto_sync_service.DEFAULT_WINDOW_START, max_length=5)
+    window_end: str = Field(default=auto_sync_service.DEFAULT_WINDOW_END, max_length=5)
+
+
+@router.get("/auto-sync")
+async def get_auto_sync(
+    admin: Admin = Depends(current_admin),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    cfg = await auto_sync_service.ensure_config(session, admin.id)
+    return auto_sync_service.config_payload(cfg)
+
+
+@router.put("/auto-sync")
+async def put_auto_sync(
+    payload: AutoSyncIn,
+    admin: Admin = Depends(current_admin),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    try:
+        cfg = await auto_sync_service.update_config(
+            session, admin.id,
+            enabled=payload.enabled,
+            window_start=payload.window_start,
+            window_end=payload.window_end,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return auto_sync_service.config_payload(cfg)

@@ -67,11 +67,17 @@ async def _upsert_problem(
     return problem
 
 
-async def sync_members(client: LuoguClient, session: AsyncSession, team: Team) -> int:
+async def sync_members(
+    client: LuoguClient,
+    session: AsyncSession,
+    team: Team,
+    fetch_passed: bool = True,
+) -> int:
     """拉取团队成员并入库。返回成员数量。
 
     同时从洛谷用户主页抓取官方累计通过题数（passedProblemCount），
     这是洛谷「难易度统计」的权威口径，与本地提交去重的数量往往差很多。
+    fetch_passed=False 仅使用成员列表自带的通过题数（自动增量任务用，避免逐人请求）。
     """
     members = await client.get_team_members(team.luogu_team_id)
     # uid -> 官方累计通过题数；同一 uid 在多个团队只请求一次
@@ -85,7 +91,7 @@ async def sync_members(client: LuoguClient, session: AsyncSession, team: Team) -
             continue
         # 成员列表接口本身可能带 passedProblemCount
         passed = user.get("passedProblemCount") or m.get("passedProblemCount")
-        if passed is None and uid not in passed_map:
+        if fetch_passed and passed is None and uid not in passed_map:
             try:
                 detail = await client.get_user_data(int(uid))
                 u = (detail or {}).get("user") or {}

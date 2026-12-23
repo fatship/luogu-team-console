@@ -635,3 +635,32 @@ class GroupRankSnapshot(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
     )
+
+
+class AutoSyncConfig(Base):
+    """管理员每日自动增量更新配置（按北京时间自然日在时间窗内随机执行）。
+
+    每个管理员独立一份：可开关，可调整每日随机执行的时间窗；
+    自动任务只做增量同步（按 record_id 增量提交、成员名册 upsert、本地成绩快照），
+    不做全量历史回拉或公开赛榜单重算。
+    """
+
+    __tablename__ = "auto_sync_configs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    admin_id: Mapped[int] = mapped_column(
+        ForeignKey("admins.id"), unique=True, index=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    window_start: Mapped[str] = mapped_column(String(5), default="01:00")
+    window_end: Mapped[str] = mapped_column(String(5), default="01:10")
+    run_date: Mapped[str] = mapped_column(String(10), default="")  # 北京时间 YYYY-MM-DD
+    run_time: Mapped[str] = mapped_column(String(8), default="")  # 当日随机 HH:MM:SS
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_status: Mapped[str] = mapped_column(String(20), default="")
+    last_message: Mapped[str] = mapped_column(Text, default="")
+    last_added: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )

@@ -1798,7 +1798,43 @@ async function loadRules() {
 }
 
 async function loadOpsPage() {
-  await Promise.all([loadAssignments(), loadContests(), loadRules(), loadSyncScope()]);
+  await Promise.all([loadAssignments(), loadContests(), loadRules(), loadSyncScope(), loadAutoSync()]);
+}
+
+async function loadAutoSync() {
+  const data = await api("/api/settings/auto-sync");
+  if (!data || !data.ok) return;
+  $("#autoSyncEnabled").checked = !!data.enabled;
+  $("#autoSyncStart").value = data.window_start || "01:00";
+  $("#autoSyncEnd").value = data.window_end || "01:10";
+  $("#autoSyncState").textContent = data.enabled
+    ? (data.run_time ? `已开启 · 今日 ${data.run_time}` : "已开启")
+    : "已关闭";
+  const last = data.last_run_at ? fmtTime(data.last_run_at) : "尚未执行";
+  const status = data.last_status === "ok" ? "成功" : data.last_status === "error" ? "失败" : data.last_status === "skipped" ? "跳过" : "";
+  $("#autoSyncDetail").innerHTML =
+    `时间窗 ${esc(data.window_start)}–${esc(data.window_end)}（每天在窗口内随机选择一次）；` +
+    `上次执行：${esc(last)}${status ? `（${status}）` : ""}` +
+    (data.last_message ? ` · ${esc(data.last_message)}` : "");
+}
+
+function bindAutoSync() {
+  $("#autoSyncSave")?.addEventListener("click", async () => {
+    const btn = $("#autoSyncSave");
+    btn.disabled = true;
+    const payload = {
+      enabled: $("#autoSyncEnabled").checked,
+      window_start: $("#autoSyncStart").value,
+      window_end: $("#autoSyncEnd").value,
+    };
+    const data = await api("/api/settings/auto-sync", {
+      method: "PUT", body: JSON.stringify(payload),
+    });
+    btn.disabled = false;
+    if (!data || !data.ok) { toast((data && (data.message || data.detail)) || "保存失败"); return; }
+    toast(data.enabled ? "每日自动增量更新已保存" : "每日自动增量更新已关闭");
+    await loadAutoSync();
+  });
 }
 
 function setSyncStatus(text, kind = "") {
@@ -2133,6 +2169,7 @@ function bindCommon() {
 
 bindNav();
 bindSync();
+bindAutoSync();
 bindOps();
 bindCommon();
 
