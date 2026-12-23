@@ -1801,40 +1801,69 @@ async function loadOpsPage() {
   await Promise.all([loadAssignments(), loadContests(), loadRules(), loadSyncScope(), loadAutoSync()]);
 }
 
+let _autoSyncEnabled = true;
+
 async function loadAutoSync() {
   const data = await api("/api/settings/auto-sync");
   if (!data || !data.ok) return;
-  $("#autoSyncEnabled").checked = !!data.enabled;
+  _autoSyncEnabled = !!data.enabled;
   $("#autoSyncStart").value = data.window_start || "01:00";
   $("#autoSyncEnd").value = data.window_end || "01:10";
-  $("#autoSyncState").textContent = data.enabled
-    ? (data.run_time ? `已开启 · 今日 ${data.run_time}` : "已开启")
+  const state = $("#autoSyncState");
+  state.className = "auto-sync-status " + (_autoSyncEnabled ? "on" : "off");
+  state.textContent = _autoSyncEnabled
+    ? (data.run_time ? `有效 · 今日 ${data.run_time}` : "有效")
     : "已关闭";
+  const btn = $("#autoSyncToggle");
+  btn.textContent = _autoSyncEnabled ? "关闭任务" : "启动任务";
+  btn.className = "mini" + (_autoSyncEnabled ? "" : " primary");
+  $("#autoSyncStart").disabled = !_autoSyncEnabled;
+  $("#autoSyncEnd").disabled = !_autoSyncEnabled;
+
   const last = data.last_run_at ? fmtTime(data.last_run_at) : "尚未执行";
   const status = data.last_status === "ok" ? "成功" : data.last_status === "error" ? "失败" : data.last_status === "skipped" ? "跳过" : "";
   $("#autoSyncDetail").innerHTML =
-    `时间窗 ${esc(data.window_start)}–${esc(data.window_end)}（每天在窗口内随机选择一次）；` +
-    `上次执行：${esc(last)}${status ? `（${status}）` : ""}` +
+    `仅执行增量任务：成员名册 upsert、按 record_id 增量拉取提交、本地成绩快照；不做全量历史回拉或公开赛榜单重算。` +
+    ` 上次执行：${esc(last)}${status ? `（${status}）` : ""}` +
     (data.last_message ? ` · ${esc(data.last_message)}` : "");
 }
 
+async function saveAutoSync(payload) {
+  const data = await api("/api/settings/auto-sync", {
+    method: "PUT", body: JSON.stringify(payload),
+  });
+  if (!data || !data.ok) {
+    toast((data && (data.message || data.detail)) || "保存失败");
+    await loadAutoSync();
+    return false;
+  }
+  await loadAutoSync();
+  return true;
+}
+
 function bindAutoSync() {
-  $("#autoSyncSave")?.addEventListener("click", async () => {
-    const btn = $("#autoSyncSave");
+  $("#autoSyncToggle")?.addEventListener("click", async () => {
+    const btn = $("#autoSyncToggle");
     btn.disabled = true;
-    const payload = {
-      enabled: $("#autoSyncEnabled").checked,
+    const next = !_autoSyncEnabled;
+    const ok = await saveAutoSync({
+      enabled: next,
       window_start: $("#autoSyncStart").value,
       window_end: $("#autoSyncEnd").value,
-    };
-    const data = await api("/api/settings/auto-sync", {
-      method: "PUT", body: JSON.stringify(payload),
     });
     btn.disabled = false;
-    if (!data || !data.ok) { toast((data && (data.message || data.detail)) || "保存失败"); return; }
-    toast(data.enabled ? "每日自动增量更新已保存" : "每日自动增量更新已关闭");
-    await loadAutoSync();
+    if (ok) toast(next ? "每日自动增量更新已启动" : "每日自动增量更新已关闭");
   });
+  const onWindowChange = async () => {
+    const ok = await saveAutoSync({
+      enabled: _autoSyncEnabled,
+      window_start: $("#autoSyncStart").value,
+      window_end: $("#autoSyncEnd").value,
+    });
+    if (ok) toast("每日随机时间窗已更新");
+  };
+  $("#autoSyncStart")?.addEventListener("change", onWindowChange);
+  $("#autoSyncEnd")?.addEventListener("change", onWindowChange);
 }
 
 function setSyncStatus(text, kind = "") {
