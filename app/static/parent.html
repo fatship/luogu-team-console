@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>家长中心 · 洛谷多团队管理控制台</title>
+  <link rel="stylesheet" href="/assets/styles.css?v=46" />
+</head>
+<body class="student-body">
+  <header class="topbar">
+    <div class="brand">👨‍👩‍👧 家长中心</div>
+    <div class="team" id="childInfo">加载中…</div>
+    <div class="status" id="childMeta"></div>
+    <div class="admin-area">
+      <span class="admin-badge" id="parentBadge">家长</span>
+      <button type="button" class="mini" id="logoutParent">退出登录</button>
+    </div>
+  </header>
+
+  <nav class="mainnav" id="parentNav">
+    <button class="nav-btn active" data-tab="overview">🏠 学习概览</button>
+    <button class="nav-btn" data-tab="completed">📅 完成题目</button>
+    <button class="nav-btn" data-tab="contests">🏆 比赛成绩</button>
+    <button class="nav-btn" data-tab="groups">🎓 兴趣组排名</button>
+  </nav>
+
+  <main class="container">
+    <!-- 学习概览 -->
+    <section class="page hidden" id="tab-overview">
+      <section class="panel">
+        <h2>做题情况 <span class="hint-inline" id="overviewSummary">加载中…</span></h2>
+        <div class="hint">累计通过题数采用洛谷官方口径；本月、近 30 天、近 180 天按本地抓取到的提交统计（题库练习，不含比赛提交）。</div>
+        <div class="cards" id="overviewCards"></div>
+      </section>
+
+      <section class="panel">
+        <h2>自主练习状态</h2>
+        <div id="practiceBox" class="bind-box">加载中…</div>
+      </section>
+
+      <section class="panel">
+        <h2>难度分布 <span class="hint-inline">按已完成题目统计</span></h2>
+        <div id="difficultyBox" class="bind-box">加载中…</div>
+      </section>
+
+      <section class="panel">
+        <h2>近 30 天完成趋势</h2>
+        <div id="trendBox" class="bind-box">加载中…</div>
+      </section>
+
+      <section class="panel">
+        <h2>最近提交 <span class="hint-inline">最多 20 条</span></h2>
+        <div class="table-wrap">
+          <table class="student-table">
+            <thead>
+              <tr><th>题号</th><th>标题</th><th>难度</th><th>得分</th><th>语言</th><th>类型</th><th>提交时间</th></tr>
+            </thead>
+            <tbody id="recentBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- 完成题目 -->
+    <section class="page hidden" id="tab-completed">
+      <section class="panel">
+        <h2>完成题目月历
+          <span class="hint-inline" id="monthLabel">加载中…</span>
+          <button class="mini" id="prevMonth" type="button">上一月</button>
+          <button class="mini" id="nextMonth" type="button">下一月</button>
+        </h2>
+        <div class="hint">每格显示当天完成的题目编号与难度，点击题号可跳转洛谷。</div>
+        <div id="calendarBox"></div>
+      </section>
+    </section>
+
+    <!-- 比赛成绩 -->
+    <section class="page hidden" id="tab-contests">
+      <section class="panel">
+        <h2>团队比赛 <span class="hint-inline" id="teamContestSummary"></span></h2>
+        <div class="hint">团队举办的比赛名次与积分（名次积分：第 1 名 10 分、第 2 名 8 分、第 3 名 6 分、6-10 名 3 分、其余参赛 1 分）。</div>
+        <div class="table-wrap">
+          <table class="student-table">
+            <thead>
+              <tr><th>比赛</th><th>日期</th><th>团队</th><th>名次</th><th>参赛人数</th><th>得分</th><th>积分</th></tr>
+            </thead>
+            <tbody id="teamContestBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>洛谷官方比赛 <span class="hint-inline" id="officialContestSummary"></span></h2>
+        <div class="hint">洛谷官方 Rated 公开赛（Div.1~4）成绩，由系统自动记录。</div>
+        <div class="table-wrap">
+          <table class="student-table">
+            <thead>
+              <tr><th>比赛</th><th>日期</th><th>Division</th><th>名次</th><th>参赛人数</th><th>得分</th><th>等级</th></tr>
+            </thead>
+            <tbody id="officialContestBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+
+    <!-- 兴趣组 -->
+    <section class="page hidden" id="tab-groups">
+      <section class="panel">
+        <h2>所在兴趣组 <span class="hint-inline" id="groupSummary"></span></h2>
+        <div class="hint">名次按组内全体成员计算（1 为最好），积分排名按名次阶梯赋分。</div>
+        <div id="groupList" class="list"></div>
+      </section>
+    </section>
+  </main>
+
+  <script src="/assets/parent.js?v=46"></script>
+</body>
+</html>

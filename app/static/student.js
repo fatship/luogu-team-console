@@ -78,6 +78,7 @@ function showTab(tab) {
   $$("#studentNav .nav-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".page").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + tab));
   if (tab === "profile") loadProfile();
+  if (tab === "info") loadParentAccounts();
   if (tab === "completed") loadCompleted(CURRENT_MONTH);
   if (tab === "notes") loadNotes();
   if (tab === "apply" || tab === "awards") loadAwards();
@@ -1549,6 +1550,8 @@ async function init() {
 
   fillInfo();
   bindInfo();
+  bindParentAccounts();
+  loadParentAccounts();
   bindCompleted();
   bindAwardForm();
   const bindLuoguSync = (id, scope) => {
@@ -1586,3 +1589,97 @@ async function init() {
 }
 
 init();
+
+// ---------- 家长账号 ----------
+function parentTime(dt) {
+  if (!dt) return "从未登录";
+  const raw = String(dt);
+  const iso = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw + "Z";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return raw;
+  return d.toLocaleString("zh-CN", { hour12: false });
+}
+
+async function loadParentAccounts() {
+  const data = await api("/api/student/parents");
+  if (!data || !data.ok) return;
+  const list = data.parents || [];
+  const summary = $("#parentAccountSummary");
+  if (summary) summary.textContent = `已开通 ${data.used || 0} / ${data.max || 2} 个`;
+  const box = $("#parentAccountList");
+  if (!box) return;
+  box.innerHTML = list.map(p => `
+    <div class="row-item admin-row">
+      <div>
+        <div class="name">${esc(p.username)} ${p.display_name ? `<span class="tag">${esc(p.display_name)}</span>` : ""}</div>
+        <div class="sub">关系：${esc(p.relation || "家长")} · 最近登录：${esc(parentTime(p.last_login_at))}</div>
+      </div>
+      <div class="spacer"></div>
+      <button class="mini parent-reset" data-id="${p.id}" data-name="${esc(p.username)}" type="button">重置密码</button>
+      <button class="mini danger parent-del" data-id="${p.id}" data-name="${esc(p.username)}" type="button">撤销</button>
+    </div>`).join("") || `<div class="hint">还没有开通家长账号。</div>`;
+
+  $$("#parentAccountList .parent-reset").forEach(btn => {
+    btn.addEventListener("click", () => resetParentPassword(Number(btn.dataset.id), btn.dataset.name));
+  });
+  $$("#parentAccountList .parent-del").forEach(btn => {
+    btn.addEventListener("click", () => deleteParentAccount(Number(btn.dataset.id), btn.dataset.name));
+  });
+  const createBtn = $("#createParentBtn");
+  if (createBtn) createBtn.disabled = !data.can_create;
+}
+
+async function resetParentPassword(id, name) {
+  const pwd = prompt(`为家长账号「${name}」设置新密码（至少 6 位）：`);
+  if (!pwd) return;
+  if (pwd.length < 6) { toast("新密码至少 6 位"); return; }
+  const data = await api(`/api/student/parents/${id}/reset-password`, {
+    method: "POST",
+    body: JSON.stringify({ new_password: pwd }),
+  });
+  toast(data.message || data.detail || (data.ok ? "密码已重置" : "重置失败"));
+  if (data.ok) loadParentAccounts();
+}
+
+async function deleteParentAccount(id, name) {
+  if (!confirm(`确定撤销家长账号「${name}」吗？撤销后该家长将无法登录。`)) return;
+  const data = await api(`/api/student/parents/${id}`, { method: "DELETE" });
+  toast(data.message || data.detail || (data.ok ? "已撤销" : "撤销失败"));
+  if (data.ok) loadParentAccounts();
+}
+
+function bindParentAccounts() {
+  const form = $("#parentAccountForm");
+  if (!form) return;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = $("#parentAccountError");
+    err.classList.add("hidden");
+    const username = $("#parentUsernameInput").value.trim();
+    const password = $("#parentPasswordInput").value;
+    const display_name = $("#parentDisplayName").value.trim();
+    const relation = $("#parentRelation").value;
+    if (!username || !password) {
+      err.textContent = "请填写家长账号与初始密码";
+      err.classList.remove("hidden");
+      return;
+    }
+    if (password.length < 6) {
+      err.textContent = "初始密码至少 6 位";
+      err.classList.remove("hidden");
+      return;
+    }
+    const data = await api("/api/student/parents", {
+      method: "POST",
+      body: JSON.stringify({ username, password, display_name, relation }),
+    });
+    if (data.ok) {
+      toast(data.message);
+      form.reset();
+      await loadParentAccounts();
+      return;
+    }
+    err.textContent = data.detail || data.message || "开通失败";
+    err.classList.remove("hidden");
+  });
+}

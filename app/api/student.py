@@ -26,6 +26,7 @@ from ..models import (
     ProblemArchive,
     ProblemCategory,
     ProblemCategoryLink,
+    ParentAccount,
     Student,
     StudentAccount,
     Submission,
@@ -36,6 +37,7 @@ from ..services import auth as auth_service
 from ..services import content_score as content_score_service
 from ..services import luogu_credentials as credential_service
 from ..services import luogu_contests as luogu_contest_service
+from ..services import parents as parent_service
 from ..services import profile as profile_service
 from ..services.clock import CHINA_TZ, to_china
 
@@ -1594,3 +1596,102 @@ async def delete_archive(
     await session.delete(a)
     await session.commit()
     return {"ok": True}
+
+
+# ================= 家长账号 =================
+
+
+class ParentCreateIn(BaseModel):
+    username: str = Field(min_length=2, max_length=30)
+    password: str = Field(min_length=6, max_length=128)
+    display_name: str = Field(default="", max_length=50)
+    relation: str = Field(default="家长", max_length=20)
+
+
+class ParentResetIn(BaseModel):
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+def _parent_dict(p) -> dict:
+    return {
+        "id": p.id,
+        "username": p.username,
+        "display_name": p.display_name,
+        "relation": p.relation,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+        "last_login_at": p.last_login_at.isoformat() if p.last_login_at else None,
+    }
+
+
+@router.get("/parents")
+async def list_my_parents(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """列出我开设的家长账号（最多 2 个）。"""
+    parents = await parent_service.list_parents(session, account.id)
+    used = len(parents)
+    return {
+        "ok": True,
+        "max": parent_service.MAX_PARENTS_PER_STUDENT,
+        "used": used,
+        "can_create": used < parent_service.MAX_PARENTS_PER_STUDENT,
+        "parents": [_parent_dict(p) for p in parents],
+    }
+
+
+@router.post("/parents")
+async def create_my_parent(
+    payload: ParentCreateIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """为我自己开设一个家长账号。"""
+    try:
+        parent = await parent_service.create_parent(
+            session,
+            account,
+            payload.username,
+            payload.password,
+            payload.display_name,
+            payload.relation,
+        )
+    except parent_service.ParentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {
+        "ok": True,
+        "message": f"家长账号 {parent.username} 已创建，请把账号密码告诉家长",
+        "parent": _parent_dict(parent),
+    }
+
+
+@router.delete("/parents/{parent_id}")
+async def delete_my_parent(
+    parent_id: int,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """撤销我开设的家长账号。"""
+    try:
+        parent = await parent_service.delete_parent(session, parent_id, account.id)
+    except parent_service.ParentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {"ok": True, "message": f"家长账号 {parent.username} 已撤销"}
+
+
+@router.post("/parents/{parent_id}/reset-password")
+async def reset_my_parent_password(
+    parent_id: int,
+    payload: ParentResetIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """家长忘记密码时，由学生重置（该家长其他设备的会话立即失效）。"""
+    parent = await session.get(ParentAccount, parent_id)
+    if parent is None or parent.student_account_id != account.id:
+        raise HTTPException(status_code=404, detail="家长账号不存在")
+    try:
+        await parent_service.reset_parent_password(session, parent, payload.new_password)
+    except parent_service.ParentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    return {"ok": True, "message": f"家长账号 {parent.username} 的密码已重置"}

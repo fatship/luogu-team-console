@@ -390,6 +390,47 @@ class StudentSession(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class ParentAccount(Base):
+    """家长账号：绑定到某个学生账号，用于查看该孩子的洛谷学习情况。
+
+    - student_account_id 指向被绑定的学生账号（家长与学生一一多对多，
+      一个学生最多可开设 2 个家长账号，上限在服务层校验）；
+    - username 是家长自己的登录账号，全局唯一，与洛谷账号无关；
+    - 家长登录后只能看到绑定学生的数据。
+    """
+
+    __tablename__ = "parent_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_account_id: Mapped[int] = mapped_column(
+        ForeignKey("student_accounts.id"), index=True
+    )
+    username: Mapped[str] = mapped_column(String(50), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    salt: Mapped[str] = mapped_column(String(64))
+    # 家长称呼，如"妈妈""爸爸"；relation 用于区分关系
+    display_name: Mapped[str] = mapped_column(String(50), default="")
+    relation: Mapped[str] = mapped_column(String(20), default="家长")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    password_changed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class ParentSession(Base):
+    """家长端登录会话（独立于管理员与学生会话）。"""
+
+    __tablename__ = "parent_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token: Mapped[str] = mapped_column(String(100), unique=True, index=True)
+    parent_id: Mapped[int] = mapped_column(
+        ForeignKey("parent_accounts.id"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class InterestGroupMember(Base):
     """兴趣组成员：Student 与 InterestGroup 的关联表。"""
 

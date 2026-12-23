@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>家长登录 · 洛谷多团队管理控制台</title>
+  <link rel="stylesheet" href="/assets/styles.css?v=46" />
+</head>
+<body class="login-body">
+  <main class="login-shell">
+    <section class="login-aside">
+      <div class="login-orb login-orb-a"></div>
+      <div class="login-orb login-orb-b"></div>
+      <div class="login-grid-lines"></div>
+      <div class="login-aside-inner">
+        <div class="login-logo">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 5.5A2.5 2.5 0 1 1 9.5 3a2.5 2.5 0 0 1 2.5 2.5Zm0 2c-2.7 0-5 1.4-5 3.2V13h10v-2.3c0-1.8-2.3-3.2-5-3.2Zm-8 6.2V13h3v6.5H4.5A1.5 1.5 0 0 1 3 18v-3.3c0-.9.4-1.5 1-2Zm16 0c.6.5 1 1.1 1 2V18a1.5 1.5 0 0 1-1.5 1.5H17V13h3v.7Z" />
+          </svg>
+        </div>
+        <div class="login-eyebrow">PARENT CENTER</div>
+        <h2>看得见的成长<br />孩子的每一次提交都有迹可循</h2>
+        <p class="login-aside-desc">家长账号由孩子在学生端开设（最多 2 个）。登录后可查看孩子的做题情况、团队与洛谷官方比赛成绩，以及所在兴趣组内的排名。</p>
+        <ul class="login-features">
+          <li>
+            <span class="feature-check"><svg viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2 1.4-1.4L9 13.4l7.8-7.8 1.4 1.4L9 16.2Z" /></svg></span>
+            做题量、难度分布与最近提交
+          </li>
+          <li>
+            <span class="feature-check"><svg viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2 1.4-1.4L9 13.4l7.8-7.8 1.4 1.4L9 16.2Z" /></svg></span>
+            团队比赛名次与洛谷官方赛奖牌
+          </li>
+          <li>
+            <span class="feature-check"><svg viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2 1.4-1.4L9 13.4l7.8-7.8 1.4 1.4L9 16.2Z" /></svg></span>
+            兴趣组内做题与积分排名
+          </li>
+        </ul>
+        <div class="login-aside-foot">信息学教练工作台 · 家长通道</div>
+      </div>
+    </section>
+
+    <section class="login-main">
+      <div class="login-main-inner">
+        <div class="login-heading">
+          <div class="login-heading-mark">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 8.7 8 10 4.6-1.3 8-5 8-10V6l-8-4Zm-1 14-3.5-3.5 1.4-1.4L11 13.2l5.1-5.1 1.4 1.4L11 16Z" /></svg>
+          </div>
+          <h1>家长登录</h1>
+          <p>请使用孩子在学生端开设的家长账号登录</p>
+        </div>
+
+        <form id="parentForm" class="login-form" autocomplete="on">
+          <label for="parentUsername">家长账号</label>
+          <input id="parentUsername" name="username" autocomplete="username" placeholder="家长账号" required />
+          <label for="parentPassword">密码</label>
+          <div class="input-with-action">
+            <input id="parentPassword" name="password" type="password" autocomplete="current-password" placeholder="家长密码" required />
+            <button type="button" class="login-eye" data-toggle="parentPassword">显示</button>
+          </div>
+          <div id="parentError" class="login-error hidden" role="alert"></div>
+          <button type="submit" class="login-submit" id="parentBtn">
+            <span id="parentBtnText">进入家长中心</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13.2 5.6-1.4 1.4 5 5H4v2h12.8l-5 5 1.4 1.4 7.4-7.4-7.4-7.4Z" /></svg>
+          </button>
+          <p class="login-hint">忘记密码？请让孩子在「学生中心 → 家长账号」中重置。</p>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+    function safeNext(fallback) {
+      const next = new URLSearchParams(location.search).get("next") || fallback;
+      return next.startsWith("/") && !next.startsWith("//") ? next : fallback;
+    }
+
+    $$("[data-toggle]").forEach(btn => btn.addEventListener("click", () => {
+      const input = document.getElementById(btn.dataset.toggle);
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      btn.textContent = show ? "隐藏" : "显示";
+    }));
+
+    $("#parentForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = $("#parentBtn");
+      const err = $("#parentError");
+      err.classList.add("hidden");
+      btn.disabled = true;
+      btn.classList.add("loading");
+      $("#parentBtnText").textContent = "正在登录…";
+      try {
+        const payload = Object.fromEntries(new FormData($("#parentForm")).entries());
+        const res = await fetch("/api/parent/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          err.textContent = data.detail || data.message || "登录失败，请检查账号和密码";
+          err.classList.remove("hidden");
+          return;
+        }
+        location.href = safeNext("/parent");
+      } catch (e2) {
+        err.textContent = "网络错误，请稍后重试";
+        err.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove("loading");
+        $("#parentBtnText").textContent = "进入家长中心";
+      }
+    });
+
+    $("#parentUsername").focus();
+  </script>
+</body>
+</html>

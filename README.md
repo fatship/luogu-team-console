@@ -69,6 +69,17 @@
   - **系统管理员（admin）**：只负责管理员账号管理——登录后只显示「🔐 系统设置」，可新增内容管理员/系统管理员、删除其他账号，不参与任何团队数据。迁移会自动创建 admin（密码取 `SYSADMIN_PASSWORD`，未配置则随机生成并打印在启动日志中），登录后请尽快修改。
 - 新增/删除的边界继续有效：不能删自己、至少保留一个管理员、名下有团队或兴趣组的内容管理员需先移除才能删除。
 
+### 👨‍👩‍👧 家长账号与家长中心（v0.13.0）
+- **学生开户**：学生登录后在「信息维护 → 家长账号」里开通家长账号，每个学生**最多 2 个**。填写家长账号（2~30 位、不含空格）、称呼与关系、初始密码（至少 6 位）；家长忘记密码时由学生重置，也可以撤销账号。
+- **家长登录**：家长用自己独立的账号密码登录（与洛谷账号无关），入口 `/parent/login`，进入家长中心 `/parent`。家长会话用独立 Cookie `parent_session`，与管理员、学生会话互不通用。
+- **家长能看到的数据**（只限绑定的那一个孩子，按洛谷 uid 跨团队汇总）：
+  - 学习概览：累计通过（洛谷官方口径）、本月 / 近 30 天 / 近 180 天完成数、提交总数、难度分布、算法标签、近 30 天趋势、最近 20 条提交、自主练习状态；
+  - 完成题目：按月的日历视图（题号、标题、难度），可跳转洛谷；
+  - 比赛成绩：团队比赛的名次 / 参赛人数 / 得分 / 名次积分，以及洛谷官方 Rated 公开赛（Div.1~4）的名次与奖牌等级；
+  - 兴趣组：孩子所在兴趣组，以及组内排名（累计做题、本月做题、内容评分、比赛积分四项名次与组人数）。
+- **数据表**：`parent_accounts`（家长账号，绑定 `student_accounts.id`）、`parent_sessions`（家长会话），由 `create_all` 自动建表，迁移版本 v0.13.0。
+- **接口**：学生端 `/api/student/parents`（GET/POST）、`/api/student/parents/{id}`（DELETE）、`/api/student/parents/{id}/reset-password`（POST）；家长端 `/api/parent/login|logout|me|change-password|overview|completed|contests|groups`。
+
 ### 🎓 学生端与双模式登录（v0.4）
 - 登录页默认 **学生登录**，可切换到 **管理员登录**；`/admin/login` 直达管理员模式，`/student/login` 直达学生模式。管理员账号不能走学生端，学生会话也不能访问管理端 API。
 - 学生登录成功后**固定跳转学生中心**（`/student` 或 `/student/setup`），忽略管理端重定向带来的 `next` 参数（如 `/`），避免"从首页进登录页 → 切学生登录 → 又跳回管理员登录页"的死循环；切换登录 tab 时地址栏同步更新（`/student/login` 或 `/admin/login`），刷新不会回到另一种模式。
@@ -379,6 +390,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 **管理员认证**
 - `POST /api/auth/login`（body `{username, password}`）、`POST /api/auth/logout`
 - `GET /api/auth/me`（当前管理员，含 `role` / `role_label` / `is_sysadmin`）、`POST /api/auth/change-password`（body `{old_password, new_password}`）
+- 家长端（独立会话 `parent_session`）：`POST /api/parent/login`、`POST /api/parent/logout`、`GET /api/parent/me`、`POST /api/parent/change-password`、`GET /api/parent/overview`、`GET /api/parent/completed?month=`、`GET /api/parent/contests`、`GET /api/parent/groups`
 
 **学生端认证与学生中心**
 - `POST /api/student/login`（洛谷用户名，初始密码同用户名）、`POST /api/student/logout`、`GET /api/student/me`

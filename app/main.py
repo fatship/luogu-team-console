@@ -11,11 +11,13 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.auth import COOKIE_NAME as ADMIN_COOKIE, router as auth_router
+from .api.parent import COOKIE_NAME as PARENT_COOKIE, router as parent_router
 from .api.routes import CURRENT_ADMIN_ID, CURRENT_TEAM_ID, router
 from .api.settings import router as settings_router
 from .api.student import COOKIE_NAME as STUDENT_COOKIE, router as student_router
 from .db import async_session, init_db
 from .services import auth as auth_service
+from .services import parents as parent_service
 
 app = FastAPI(title="洛谷多团队管理控制台", version="0.4.0")
 
@@ -47,6 +49,8 @@ _PUBLIC_PATHS = {
     "/admin/login",
     "/api/auth/login",
     "/api/student/login",
+    "/parent/login",
+    "/api/parent/login",
     "/favicon.ico",
 }
 _PUBLIC_PREFIXES = ("/assets/",)
@@ -66,6 +70,10 @@ def _is_student_path(path: str) -> bool:
     return path.startswith("/student") or path.startswith("/api/student/")
 
 
+def _is_parent_path(path: str) -> bool:
+    return path.startswith("/parent") or path.startswith("/api/parent/")
+
+
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
     """学生端 / 管理端分别鉴权，互不串号。"""
@@ -75,6 +83,29 @@ async def auth_middleware(request: Request, call_next):
 
     is_api = path.startswith("/api/")
     target = path + ("?" + request.url.query if request.url.query else "")
+
+    if _is_parent_path(path):
+        async with async_session() as session:
+            parent = await parent_service.get_session_parent(
+                session, request.cookies.get(PARENT_COOKIE)
+            )
+        if parent is None:
+            if is_api:
+                return JSONResponse(
+                    status_code=401,
+                    content={
+                        "ok": False,
+                        "code": "UNAUTHORIZED",
+                        "message": "家长登录已失效，请重新登录",
+                    },
+                )
+            return RedirectResponse(
+                url="/parent/login?next=" + quote(target, safe=""), status_code=302
+            )
+        request.state.parent = parent.username
+        request.state.parent_id = parent.id
+        return await call_next(request)
+
     async with async_session() as session:
         if _is_student_path(path):
             account = await auth_service.get_student_session_account(
@@ -139,6 +170,7 @@ app.include_router(auth_router)
 app.include_router(student_router)
 app.include_router(router)
 app.include_router(settings_router)
+app.include_router(parent_router)
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -173,6 +205,17 @@ async def student_page() -> FileResponse:
 @app.get("/student/setup")
 async def student_setup_page() -> FileResponse:
     return FileResponse(STATIC_DIR / "student.html")
+
+
+@app.get("/parent/login")
+async def parent_login_page() -> FileResponse:
+    """家长登录页。"""
+    return FileResponse(STATIC_DIR / "parent_login.html")
+
+
+@app.get("/parent")
+async def parent_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "parent.html")
 
 
 @app.get("/")

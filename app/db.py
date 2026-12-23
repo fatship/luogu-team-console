@@ -527,6 +527,8 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     ("v0.11.0", _migrate_admin_isolation),
     # v0.12.0：管理员账号区分内容管理员 / 系统管理员，fatship 更名 teacher，新建 admin。
     ("v0.12.0", _migrate_admin_roles),
+    # v0.13.0：家长账号（parent_accounts / parent_sessions）由 create_all 自动建表。
+    ("v0.13.0", lambda c: None),
 ]
 
 

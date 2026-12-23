@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=45" />
+  <link rel="stylesheet" href="/assets/styles.css?v=46" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -111,6 +111,30 @@
           <input id="pwdConfirm" type="password" required />
           <div id="pwdError" class="login-error hidden"></div>
           <button type="submit">修改密码</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>家长账号 <span class="hint-inline" id="parentAccountSummary">加载中…</span></h2>
+        <div class="hint">可为家长开通查看你学习情况的账号，每个学生最多 2 个。家长用自己独立的账号密码登录后，只能看到你的做题、比赛与兴趣组数据。</div>
+        <div id="parentAccountList" class="list" style="margin-top:10px"></div>
+        <h3 style="margin:16px 0 6px;font-size:14px">开通家长账号</h3>
+        <form id="parentAccountForm" class="student-form">
+          <label>家长账号</label>
+          <input id="parentUsernameInput" placeholder="2~30 位，不能含空格" autocomplete="off" />
+          <label>称呼</label>
+          <input id="parentDisplayName" placeholder="如：妈妈、爸爸" autocomplete="off" />
+          <label>关系</label>
+          <select id="parentRelation">
+            <option>家长</option>
+            <option>妈妈</option>
+            <option>爸爸</option>
+            <option>爷爷奶奶</option>
+            <option>其他</option>
+          </select>
+          <label>初始密码</label>
+          <input id="parentPasswordInput" type="password" placeholder="至少 6 位" autocomplete="new-password" />
+          <div id="parentAccountError" class="login-error hidden"></div>
+          <button type="submit" id="createParentBtn">开通家长账号</button>
         </form>
       </section>
     </section>
@@ -265,6 +289,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=45"></script>
+  <script src="/assets/student.js?v=46"></script>
 </body>
 </html>
