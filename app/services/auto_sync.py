@@ -21,7 +21,7 @@ from typing import Optional
 from sqlalchemy import select
 
 from ..db import async_session
-from ..models import AutoSyncConfig, Member, Team, utcnow
+from ..models import ROLE_TEACHER, Admin, AutoSyncConfig, Member, Team, utcnow
 from ..services import sync as sync_service
 from ..services.clock import CHINA_TZ, to_china
 from ..services import luogu_credentials as credential_service
@@ -212,6 +212,12 @@ async def _tick() -> None:
     cur_sec = now_bj.hour * 3600 + now_bj.minute * 60 + now_bj.second
 
     async with async_session() as session:
+        # 默认开启：为每个内容管理员自动补一份默认配置，无需先打开设置页
+        admin_ids = (
+            await session.scalars(select(Admin.id).where(Admin.role == ROLE_TEACHER))
+        ).all()
+        for aid in admin_ids:
+            await ensure_config(session, int(aid))
         configs = (
             await session.scalars(
                 select(AutoSyncConfig).where(AutoSyncConfig.enabled.is_(True))
