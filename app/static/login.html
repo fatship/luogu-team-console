@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>登录 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=49" />
+  <link rel="stylesheet" href="/assets/styles.css?v=50" />
 </head>
 <body class="login-body">
   <main class="login-shell">
@@ -56,6 +56,7 @@
           <button type="button" class="login-tab" data-mode="admin" id="tabAdmin">管理员登录</button>
         </div>
 
+        <div class="login-forms">
         <!-- 学生 / 家长共用登录表单：同一账号密码，两个入口按钮 -->
         <form id="userForm" class="login-form" autocomplete="on">
           <div class="login-field">
@@ -109,7 +110,10 @@
             <span id="adminBtnText">登录控制台</span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13.2 5.6-1.4 1.4 5 5H4v2h12.8l-5 5 1.4 1.4 7.4-7.4-7.4-7.4Z" /></svg>
           </button>
+          <p class="login-hint">内容管理员在「系统设置」绑定自己的洛谷凭证后，管理名下团队、学生与兴趣组；系统管理员负责管理员账号的增删。</p>
+          <p class="login-hint">管理员账号由系统管理员分配，忘记密码请联系系统管理员重置。</p>
         </form>
+        </div>
       </div>
     </section>
   </main>

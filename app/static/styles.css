@@ -436,7 +436,7 @@ button.danger { background: var(--danger); }
 }
 .login-heading-mark svg { width: 22px; height: 22px; fill: var(--brand); }
 .login-heading h1 { margin: 0 0 6px; font-size: 27px; letter-spacing: -.02em; }
-.login-heading p { margin: 0; color: var(--muted); font-size: 13px; }
+.login-heading p { margin: 0; color: var(--muted); font-size: 13px; min-height: 40px; }
 .login-tabs {
   display: flex; gap: 4px; margin: -6px 0 22px; padding: 4px;
   background: #f1f3f8; border-radius: 10px;
@@ -454,6 +454,10 @@ button.danger { background: var(--danger); }
 }
 .login-form { display: flex; flex-direction: column; }
 .login-form.hidden { display: none; }
+/* 两个登录表单叠放在同一网格单元：容器高度恒为两者中较高者，切换选项不会跳动 */
+.login-forms { display: grid; }
+.login-forms > .login-form { grid-area: 1 / 1; align-self: start; }
+.login-forms > .login-form.hidden { display: flex; visibility: hidden; pointer-events: none; }
 .login-field { margin-bottom: 18px; }
 .login-field label { display: block; margin-bottom: 8px; font-size: 12px; font-weight: 600; color: #374151; }
 .login-input-wrap {
