@@ -603,3 +603,35 @@ class ProblemCategoryLink(Base):
     category_id: Mapped[int] = mapped_column(
         ForeignKey("problem_categories.id", ondelete="CASCADE"), index=True
     )
+
+
+class GroupRankSnapshot(Base):
+    """兴趣组排名历史快照（按洛谷 uid + 兴趣组 + 北京时间自然日唯一）。
+
+    家长查看兴趣组排名时写入当日快照，用于展示排名变化趋势；
+    同一天多次查看只更新当日记录，不重复堆积。
+    """
+
+    __tablename__ = "group_rank_snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "group_id", "luogu_uid", "snapshot_date",
+            name="uq_group_rank_snapshot",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("interest_groups.id"), index=True
+    )
+    luogu_uid: Mapped[int] = mapped_column(Integer, index=True)
+    snapshot_date: Mapped[str] = mapped_column(String(10), index=True)  # YYYY-MM-DD
+    solved_rank: Mapped[int] = mapped_column(Integer, default=0)
+    month_rank: Mapped[int] = mapped_column(Integer, default=0)
+    content_rank: Mapped[int] = mapped_column(Integer, default=0)
+    contest_rank: Mapped[int] = mapped_column(Integer, default=0)
+    member_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>家长中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=50" />
+  <link rel="stylesheet" href="/assets/styles.css?v=51" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -20,6 +20,7 @@
   <nav class="mainnav" id="parentNav">
     <button class="nav-btn active" data-tab="overview">🏠 学习概览</button>
     <button class="nav-btn" data-tab="completed">📅 完成题目</button>
+    <button class="nav-btn" data-tab="notes">📝 整理与反思</button>
     <button class="nav-btn" data-tab="contests">🏆 比赛成绩</button>
     <button class="nav-btn" data-tab="groups">🎓 兴趣组排名</button>
   </nav>
@@ -74,6 +75,51 @@
       </section>
     </section>
 
+    <!-- 整理与反思 -->
+    <section class="page hidden" id="tab-notes">
+      <section class="panel">
+        <h2>整理质量评价 <span class="hint-inline">供家长督促参考</span></h2>
+        <div id="evaluationBox" class="eval-box">加载中…</div>
+      </section>
+
+      <section class="panel">
+        <h2>已完成与整理统计 <span class="hint-inline" id="notesSummary"></span></h2>
+        <div class="hint">口径与学生端「题目分类知识库」一致：已完成题目按洛谷 uid 跨团队去重；已整理 = 已归档并写下反思。</div>
+        <div class="cards" id="notesCards"></div>
+      </section>
+
+      <section class="panel">
+        <h2>近期未整理 · 建议督促归档 <span class="hint-inline" id="pendingSummary"></span></h2>
+        <div class="hint">近 30 天完成但尚未归档的题目。请督促孩子及时写下题目特点、卡点与收获，并选择 1~2 个合适分类。</div>
+        <div id="pendingBox" class="pending-list">加载中…</div>
+      </section>
+
+      <section class="panel">
+        <h2>已完成题目与整理明细 <span class="hint-inline" id="itemsSummary"></span></h2>
+        <div class="parent-filter-row">
+          <button class="mini active" type="button" data-note-filter="all">全部</button>
+          <button class="mini" type="button" data-note-filter="archived">已整理</button>
+          <button class="mini" type="button" data-note-filter="unarchived">待整理</button>
+          <button class="mini" type="button" data-note-filter="category_only">仅分类缺反思</button>
+          <button class="mini" type="button" data-note-filter="good">认真细致</button>
+          <input class="parent-search" id="notesKeyword" type="search" placeholder="搜索题号或标题" />
+        </div>
+        <div class="table-wrap">
+          <table class="student-table">
+            <thead>
+              <tr><th>题号</th><th>标题</th><th>难度</th><th>完成时间</th><th>整理评价</th><th>分类</th><th>反思内容</th></tr>
+            </thead>
+            <tbody id="notesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>已用分类分布</h2>
+        <div id="categoryStatsBox" class="hint">加载中…</div>
+      </section>
+    </section>
+
     <!-- 比赛成绩 -->
     <section class="page hidden" id="tab-contests">
       <section class="panel">
@@ -107,12 +153,12 @@
     <section class="page hidden" id="tab-groups">
       <section class="panel">
         <h2>所在兴趣组 <span class="hint-inline" id="groupSummary"></span></h2>
-        <div class="hint">名次按组内全体成员计算（1 为最好），积分排名按名次阶梯赋分。</div>
-        <div id="groupList" class="list"></div>
+        <div class="hint">条形图展示四项指标的当前组内名次（越短越靠前，1 为最好）；折线图展示排名变化（越靠上名次越靠前）。每天查看本页面会自动记录当日快照，逐步累积变化曲线。</div>
+        <div id="groupList"></div>
       </section>
     </section>
   </main>
 
-  <script src="/assets/parent.js?v=50"></script>
+  <script src="/assets/parent.js?v=51"></script>
 </body>
 </html>

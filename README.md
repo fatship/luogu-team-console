@@ -76,9 +76,12 @@
   - 学习概览：累计通过（洛谷官方口径）、本月 / 近 30 天 / 近 180 天完成数、提交总数、难度分布、算法标签、近 30 天趋势、最近 20 条提交、自主练习状态；
   - 完成题目：按月的日历视图（题号、标题、难度），可跳转洛谷；
   - 比赛成绩：团队比赛的名次 / 参赛人数 / 得分 / 名次积分，以及洛谷官方 Rated 公开赛（Div.1~4）的名次与奖牌等级；
-  - 兴趣组：孩子所在兴趣组，以及组内排名（累计做题、本月做题、内容评分、比赛积分四项名次与组人数）。
-- **数据表**：`parent_accounts`（家长账号，绑定 `student_accounts.id`）、`parent_sessions`（家长会话），由 `create_all` 自动建表，迁移版本 v0.13.0。
-- **接口**：学生端 `/api/student/parents`（GET/POST）、`/api/student/parents/{id}`（DELETE）、`/api/student/parents/{id}/reset-password`（POST）；家长端 `/api/parent/login|logout|me|change-password|overview|completed|contests|groups`。
+  - 兴趣组：孩子所在兴趣组，四项组内名次（累计做题、本月做题、内容评分、比赛积分）以条形图呈现，排名变化以折线图呈现；每次查看自动写入当日快照（`group_rank_snapshots`），逐步累积历史变化（越靠上名次越靠前，正数变化为前进）；
+  - 整理与反思（v0.14.0）：已完成题目列表（按洛谷 uid 跨团队去重，口径与学生端「题目分类知识库」一致）、已整理归档统计、分类分布、近 30 天未整理督促清单，以及整理质量评价。
+    - 评价规则：有具体题目特点/解题反思 + 适度分类 → 「认真细致」；仅分类而缺少反思 → 「整理状态一般」，明确提醒单纯分类不见得能促成思维意识形成，建议家长督促补写「题目考了什么 / 卡在哪里 / 下次怎么想到」；尚未整理或整理进度偏慢 → 强提醒督促。
+    - 评价是给家长的轻量参考信号，家长仍可点开每道题查看完整反思内容。
+- **数据表**：`parent_accounts`（家长账号，绑定 `student_accounts.id`）、`parent_sessions`（家长会话）、`group_rank_snapshots`（兴趣组排名每日快照），由 `create_all` 自动建表，迁移版本 v0.14.0。
+- **接口**：学生端 `/api/student/parents`（GET/POST）、`/api/student/parents/{id}`（DELETE）、`/api/student/parents/{id}/reset-password`（POST）；家长端 `/api/parent/login|logout|me|change-password|overview|completed|study-notes|contests|groups`。
 
 ### 🎓 学生端与双模式登录（v0.4）
 - 登录页默认 **学生登录**，可切换到 **管理员登录**；`/admin/login` 直达管理员模式，`/student/login` 直达学生模式。管理员账号不能走学生端，学生会话也不能访问管理端 API。
@@ -390,7 +393,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 **管理员认证**
 - `POST /api/auth/login`（body `{username, password}`）、`POST /api/auth/logout`
 - `GET /api/auth/me`（当前管理员，含 `role` / `role_label` / `is_sysadmin`）、`POST /api/auth/change-password`（body `{old_password, new_password}`）
-- 家长端（独立会话 `parent_session`）：`POST /api/parent/login`、`POST /api/parent/logout`、`GET /api/parent/me`、`POST /api/parent/change-password`、`GET /api/parent/overview`、`GET /api/parent/completed?month=`、`GET /api/parent/contests`、`GET /api/parent/groups`
+- 家长端（独立会话 `parent_session`）：`POST /api/parent/login`、`POST /api/parent/logout`、`GET /api/parent/me`、`POST /api/parent/change-password`、`GET /api/parent/overview`、`GET /api/parent/completed?month=`、`GET /api/parent/study-notes`、`GET /api/parent/contests`、`GET /api/parent/groups`
 
 **学生端认证与学生中心**
 - `POST /api/student/login`（洛谷用户名，初始密码同用户名）、`POST /api/student/logout`、`GET /api/student/me`

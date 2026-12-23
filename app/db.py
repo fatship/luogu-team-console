@@ -529,6 +529,8 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     ("v0.12.0", _migrate_admin_roles),
     # v0.13.0：家长账号（parent_accounts / parent_sessions）由 create_all 自动建表。
     ("v0.13.0", lambda c: None),
+    # v0.14.0：兴趣组排名历史快照表（group_rank_snapshots）由 create_all 自动建表。
+    ("v0.14.0", lambda c: None),
 ]
 
 

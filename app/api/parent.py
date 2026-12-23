@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -20,12 +21,16 @@ from ..db import async_session
 from ..models import (
     Contest,
     ContestParticipant,
+    GroupRankSnapshot,
     InterestGroup,
     InterestGroupMember,
     LuoguContestAward,
     Member,
     ParentAccount,
     Problem,
+    ProblemArchive,
+    ProblemCategory,
+    ProblemCategoryLink,
     Submission,
 )
 from ..services import groups as group_service
@@ -549,6 +554,325 @@ async def parent_contests(
     }
 
 
+# ================= 已完成题目 + 整理反思评价 =================
+
+UNCATEGORIZED_NAME = "未分类"
+_QUALITY_LABELS = {
+    "good": "认真细致",
+    "note_only": "有反思 · 待补分类",
+    "category_only": "仅分类 · 缺反思",
+    "minimal": "待补充整理",
+}
+
+
+def _is_substantive_note(note: str) -> bool:
+    """判断是否包含有价值的题目特点/解题思路/反思描述。
+
+    只做轻量文本判断（中文实词长度），用于给家长一个可解释的参考信号，
+    不替代家长查看具体内容。纯符号、乱码或一两句口号不会计入「认真细致」。
+    """
+    text = (note or "").strip()
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", text))
+    if cjk >= 10:
+        return True
+    # 允许以英文书写的反思：至少 4 个独立英文单词
+    words = re.findall(r"[A-Za-z]{2,}", text)
+    return len(words) >= 8
+
+
+def _quality_of(note: str, category_names: list[str]) -> tuple[str, str]:
+    has_note = _is_substantive_note(note)
+    has_cat = any(c != UNCATEGORIZED_NAME for c in category_names)
+    if has_note and has_cat:
+        return "good", "既描述了题目特点或解题思路，又做了适度分类"
+    if has_note:
+        return "note_only", "有反思内容，但还没归入具体分类"
+    if has_cat:
+        return "category_only", "只做了分类，缺少对题目特点与思维过程的描述"
+    return "minimal", "仅有归档记录，建议补充反思与分类"
+
+
+def _build_evaluation(stats: dict) -> dict:
+    completed = stats["completed_total"]
+    archived = stats["archived_total"]
+    good = stats["good_notes"]
+    cat_only = stats["category_only"]
+    recent_pending = stats["recent_30d_unarchived"]
+
+    if completed == 0:
+        return {
+            "level": "none",
+            "title": "暂无可评价记录",
+            "summary": "系统还没有抓到孩子完成的题目，可能与同步时间有关。",
+            "advice": "建议先同步洛谷提交数据，再来查看整理与反思情况。",
+            "parent_action": "",
+        }
+
+    if archived == 0:
+        return {
+            "level": "urgent",
+            "title": "尚未开始整理反思",
+            "summary": (
+                f"孩子已完成 {completed} 道题，但目前一道都还没有归档。"
+                "做题之后的整理与反思，是把零散经验沉淀为思维方法的关键一步。"
+            ),
+            "advice": (
+                "请家长督促孩子先挑最近完成的 3~5 道题，写下「题目特点 / 卡点 / 收获」，"
+                "并各选 1~2 个合适的分类。"
+            ),
+            "parent_action": (
+                f"近 30 天完成 {stats['recent_30d_completed']} 题，"
+                f"其中 {recent_pending} 题尚未整理，建议本周内先补齐。"
+                if recent_pending else "建议从最近完成的题目开始，建立整理习惯。"
+            ),
+        }
+
+    good_ratio = good / archived
+    if good >= 2 and good_ratio >= 0.6 and cat_only <= good * 0.5:
+        return {
+            "level": "excellent",
+            "title": "认真细致",
+            "summary": (
+                f"已整理 {archived} 道题，其中 {good} 道写了具体的题目特点或解题反思，"
+                "并做了适度分类。这样的整理能真正帮助复盘思路、沉淀方法。"
+            ),
+            "advice": "整理质量扎实，建议继续保持「做完即复盘」的节奏，并定期回看错题与薄弱分类。",
+            "parent_action": (
+                f"近 30 天还有 {recent_pending} 道题未归档，"
+                "可提醒孩子按同样标准及时补齐，避免堆积。"
+                if recent_pending else "近期题目已全部归档，值得表扬。"
+            ),
+        }
+
+    if cat_only >= max(1, good) and good_ratio < 0.5:
+        return {
+            "level": "needs_work",
+            "title": "整理状态一般",
+            "summary": (
+                f"已归档 {archived} 道题，其中 {cat_only} 道只做了分类、缺少对题目特点"
+                "与解题思路的描述。仅仅分类只是把题目放进文件夹，不见得能更好地促成"
+                "自己思维意识的形成。"
+            ),
+            "advice": (
+                "建议督促孩子补写三句话：这道题考了什么、我当时卡在哪里、"
+                "下次如何更快想到；分类保持 1~2 个即可，不必堆砌。"
+            ),
+            "parent_action": (
+                f"近 30 天完成 {stats['recent_30d_completed']} 题，"
+                f"还有 {recent_pending} 题未整理，请抓紧督促完成归档与反思。"
+                if recent_pending else "请优先给已归档但缺少反思的题目补写内容。"
+            ),
+        }
+
+    if stats["archive_rate"] < 35 and recent_pending >= 5:
+        return {
+            "level": "urgent",
+            "title": "整理进度偏慢",
+            "summary": (
+                f"已完成 {completed} 道题，仅归档 {archived} 道（{stats['archive_rate']}%），"
+                f"近 30 天有 {recent_pending} 道题尚未整理。题目做完不复盘，"
+                "同类错误容易反复出现。"
+            ),
+            "advice": "建议固定每周一个整理时段，把当周完成题目逐题补上反思与分类。",
+            "parent_action": f"请督促孩子优先处理下方「待整理」清单中的近期题目。",
+        }
+
+    return {
+        "level": "good",
+        "title": "逐步形成习惯",
+        "summary": (
+            f"已整理 {archived} 道题（占完成题目的 {stats['archive_rate']}%），"
+            f"其中 {good} 道有较完整的特点描述与分类，正在形成复盘意识。"
+        ),
+        "advice": (
+            "鼓励孩子把反思写得更具体一些：不仅要写「怎么做」，更要写「怎么想到」，"
+            "并注意分类适度、准确。"
+        ),
+        "parent_action": (
+            f"近 30 天还有 {recent_pending} 道题未归档，建议督促及时整理。"
+            if recent_pending else "近期题目已整理完毕，可继续保持。"
+        ),
+    }
+
+
+@router.get("/study-notes")
+async def parent_study_notes(
+    parent: ParentAccount = Depends(current_parent),
+    session: AsyncSession = Depends(get_session),
+):
+    """孩子已完成题目列表、整理统计、整理质量评价与近期未整理督促清单。
+
+    口径与学生端「题目分类知识库」完全一致：按洛谷 uid 跨团队汇总已完成题目，
+    归档记录以 (luogu_uid, pid) 唯一，因此同一学生多团队不会重复计数。
+    """
+    ctx = await parent_service.child_context(session, parent)
+    uid = ctx["luogu_uid"]
+    member_ids = ctx["member_ids"]
+    now = datetime.utcnow()
+    d30_ago = now - timedelta(days=30)
+
+    if not uid or not member_ids:
+        empty_stats = {
+            "completed_total": 0, "archived_total": 0, "unarchived_total": 0,
+            "archive_rate": 0, "recent_30d_completed": 0, "recent_30d_archived": 0,
+            "recent_30d_unarchived": 0, "good_notes": 0, "category_only": 0,
+            "note_only": 0, "minimal": 0, "categories_used": 0,
+        }
+        return {
+            "ok": True, "stats": empty_stats,
+            "evaluation": _build_evaluation(empty_stats),
+            "reminders": {"recent_unarchived_count": 0, "recent_unarchived": []},
+            "items": [], "category_stats": [],
+        }
+
+    # 1) 已完成题目：按 pid 去重，取首次完成时间（与学生端 _available_problems 一致）
+    sub_rows = (
+        await session.execute(
+            select(Submission.pid, Submission.submit_time)
+            .where(
+                Submission.member_id.in_(member_ids),
+                Submission.pid != "",
+                (Submission.score >= 100) | (Submission.status == 12),
+            )
+        )
+    ).all()
+    first_solved: dict[str, datetime] = {}
+    for pid, t in sub_rows:
+        if t and (pid not in first_solved or t < first_solved[pid]):
+            first_solved[pid] = t
+    for pid, _ in sub_rows:
+        first_solved.setdefault(pid, now)
+
+    problems = {
+        p.pid: p
+        for p in (
+            await session.scalars(
+                select(Problem).where(Problem.pid.in_(list(first_solved)))
+            )
+        ).all()
+    } if first_solved else {}
+
+    # 2) 归档与分类
+    archives = (
+        await session.scalars(
+            select(ProblemArchive).where(ProblemArchive.luogu_uid == uid)
+        )
+    ).all()
+    archive_by_pid = {a.pid: a for a in archives}
+
+    categories = {
+        c.id: c
+        for c in (
+            await session.scalars(
+                select(ProblemCategory).where(ProblemCategory.luogu_uid == uid)
+            )
+        ).all()
+    }
+    links = (
+        await session.execute(
+            select(ProblemCategoryLink.archive_id, ProblemCategoryLink.category_id)
+            .where(ProblemCategoryLink.archive_id.in_([a.id for a in archives]))
+        )
+    ).all() if archives else []
+    cats_by_archive: dict[int, list[ProblemCategory]] = defaultdict(list)
+    for aid, cid in links:
+        c = categories.get(cid)
+        if c is not None:
+            cats_by_archive[aid].append(c)
+
+    items: list[dict] = []
+    quality_counts: dict[str, int] = defaultdict(int)
+    category_usage: dict[int, int] = defaultdict(int)
+    recent_pending: list[dict] = []
+
+    for pid, solved_at in sorted(first_solved.items(), key=lambda kv: -kv[1].timestamp()):
+        p = problems.get(pid)
+        a = archive_by_pid.get(pid)
+        cat_objs = cats_by_archive.get(a.id, []) if a else []
+        cat_names = [c.name for c in cat_objs]
+        note = (a.note or "").strip() if a else ""
+        if a:
+            quality, quality_hint = _quality_of(note, cat_names)
+            quality_counts[quality] += 1
+            for c in cat_objs:
+                category_usage[c.id] += 1
+        else:
+            quality = "unarchived"
+            quality_hint = "尚未整理归档"
+
+        d = p.difficulty if p else (a.difficulty if a else None)
+        item = {
+            "pid": pid,
+            "title": (p.title if p else "") or (a.title if a else ""),
+            "difficulty": d,
+            "band": profile_service.difficulty_band(d),
+            "color": profile_service.difficulty_color(d),
+            "solved_at": solved_at.isoformat() if solved_at else None,
+            "archived": bool(a),
+            "archived_at": a.updated_at.isoformat() if a else None,
+            "note": note,
+            "categories": cat_names,
+            "quality": quality,
+            "quality_label": _QUALITY_LABELS.get(quality, "待整理"),
+            "quality_hint": quality_hint,
+        }
+        items.append(item)
+        if not a and solved_at >= d30_ago:
+            recent_pending.append({
+                "pid": pid,
+                "title": item["title"],
+                "band": item["band"],
+                "color": item["color"],
+                "solved_at": item["solved_at"],
+            })
+
+    completed_total = len(items)
+    archived_total = sum(1 for x in items if x["archived"])
+    recent_items = [x for x in items if x["solved_at"] and x["solved_at"] >= d30_ago.isoformat()]
+    recent_archived = sum(1 for x in recent_items if x["archived"])
+
+    stats = {
+        "completed_total": completed_total,
+        "archived_total": archived_total,
+        "unarchived_total": completed_total - archived_total,
+        "archive_rate": round(archived_total * 100 / completed_total, 1) if completed_total else 0,
+        "recent_30d_completed": len(recent_items),
+        "recent_30d_archived": recent_archived,
+        "recent_30d_unarchived": len(recent_pending),
+        "good_notes": quality_counts.get("good", 0),
+        "category_only": quality_counts.get("category_only", 0),
+        "note_only": quality_counts.get("note_only", 0),
+        "minimal": quality_counts.get("minimal", 0),
+        "categories_used": len({c for x in items for c in x["categories"] if c != UNCATEGORIZED_NAME}),
+    }
+
+    category_stats = [
+        {
+            "id": cid,
+            "name": c.name,
+            "color": c.color,
+            "icon": c.icon,
+            "count": cnt,
+        }
+        for cid, cnt in sorted(category_usage.items(), key=lambda kv: -kv[1])
+        for c in [categories.get(cid)]
+        if c is not None
+    ]
+
+    return {
+        "ok": True,
+        "stats": stats,
+        "evaluation": _build_evaluation(stats),
+        "reminders": {
+            "recent_unarchived_count": len(recent_pending),
+            "recent_unarchived": recent_pending[:30],
+        },
+        "items": items[:500],
+        "items_truncated": len(items) > 500,
+        "category_stats": category_stats,
+    }
+
+
 def _rank_of(members: list[dict], uid: int, key: str) -> tuple[int, int, dict | None]:
     """按指定指标算出某 uid 在组内的名次（1 起）与总数。"""
     ordered = sorted(members, key=lambda m: (-(m.get(key) or 0), m.get("name") or ""))
@@ -589,6 +913,7 @@ async def parent_groups(
         )
     ).all()
 
+    today = datetime.now(CHINA_TZ).strftime("%Y-%m-%d")
     result = []
     for group in groups:
         summary = await group_service.group_summary(session, group.id)
@@ -606,6 +931,64 @@ async def parent_groups(
         solved_rank, total, self_row = _rank_of(members, uid, "solved_count")
         month_rank, _, _ = _rank_of(members, uid, "month_solved_count")
         score_rank, _, _ = _rank_of(members, uid, "content_score")
+        ranks = {
+            "solved": solved_rank,
+            "solved_month": month_rank,
+            "content_score": score_rank,
+            "contest_points": contest_rank,
+        }
+
+        # 写入当日排名快照（同一天多次查看只更新当日记录，不重复堆积）
+        snap = await session.scalar(
+            select(GroupRankSnapshot).where(
+                GroupRankSnapshot.group_id == group.id,
+                GroupRankSnapshot.luogu_uid == uid,
+                GroupRankSnapshot.snapshot_date == today,
+            )
+        )
+        if snap is None:
+            session.add(GroupRankSnapshot(
+                group_id=group.id, luogu_uid=uid, snapshot_date=today,
+                solved_rank=solved_rank, month_rank=month_rank,
+                content_rank=score_rank, contest_rank=contest_rank,
+                member_count=total,
+            ))
+        else:
+            snap.solved_rank = solved_rank
+            snap.month_rank = month_rank
+            snap.content_rank = score_rank
+            snap.contest_rank = contest_rank
+            snap.member_count = total
+        await session.flush()
+
+        snaps = (
+            await session.scalars(
+                select(GroupRankSnapshot)
+                .where(
+                    GroupRankSnapshot.group_id == group.id,
+                    GroupRankSnapshot.luogu_uid == uid,
+                )
+                .order_by(GroupRankSnapshot.snapshot_date)
+                .limit(60)
+            )
+        ).all()
+        history = [
+            {
+                "date": s.snapshot_date,
+                "solved": s.solved_rank,
+                "solved_month": s.month_rank,
+                "content_score": s.content_rank,
+                "contest_points": s.contest_rank,
+                "member_count": s.member_count,
+            }
+            for s in snaps
+        ]
+        changes = {k: None for k in ranks}
+        if len(history) >= 2:
+            prev, cur = history[-2], history[-1]
+            for k in ranks:
+                if prev[k] > 0 and cur[k] > 0:
+                    changes[k] = prev[k] - cur[k]  # 正数 = 名次前进
 
         result.append({
             "id": group.id,
@@ -615,12 +998,10 @@ async def parent_groups(
             "member_count": total,
             "active_count": summary.get("active_count", 0),
             "team_count": summary.get("team_count", 0),
-            "ranks": {
-                "solved": solved_rank,
-                "solved_month": month_rank,
-                "content_score": score_rank,
-                "contest_points": contest_rank,
-            },
+            "ranks": ranks,
+            "changes": changes,
+            "history": history,
+            "snapshot_date": today,
             "my": {
                 "solved_count": (self_row or {}).get("solved_count", 0),
                 "month_solved_count": (self_row or {}).get("month_solved_count", 0),
@@ -631,4 +1012,5 @@ async def parent_groups(
             },
         })
 
+    await session.commit()
     return {"ok": True, "groups": result}
