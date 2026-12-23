@@ -1261,6 +1261,7 @@ function renderGroupActivities() {
           <div class="spacer"></div>
           <div class="btn-row">
             <button class="mini" data-act-action="view" data-id="${a.id}">签到明细 / 矩阵</button>
+            <button class="mini danger" data-act-action="delete" data-id="${a.id}">删除</button>
             ${a.status !== "closed" ? `<input type="number" class="act-minutes" data-id="${a.id}" value="${a.checkin_minutes || 15}" min="1" max="480" title="签到有效分钟数" style="width:66px" />
             <button class="mini primary" data-act-action="start" data-id="${a.id}">${a.status === "open" ? "重新设置签到" : "设置开始签到"}</button>
             <button class="mini danger" data-act-action="close" data-id="${a.id}">结束签到</button>` : ""}
@@ -1304,6 +1305,21 @@ function bindActivityPanel() {
     const id = Number(btn.dataset.id);
     const action = btn.dataset.actAction;
     if (action === "view") { await loadActivityDetail(id); return; }
+    if (action === "delete") {
+      const item = (list => list.find(x => x.id === id))(_groupActivitiesData?.activities || []);
+      if (!confirm(`确定删除活动「${item?.title || id}」吗？该活动的全部签到记录与签到矩阵列也会一并删除，无法恢复。`)) return;
+      const data = await api(`/activities/${id}`, { method: "DELETE" });
+      toast(data.message || (data.ok ? "活动已删除" : "删除失败"));
+      if (data.ok) {
+        if (_activityDetail?.activity?.id === id) {
+          stopActivityPoll();
+          _activityDetail = null;
+          $("#actDetailPanel")?.classList.add("hidden");
+        }
+        await reloadGroupActivities();
+      }
+      return;
+    }
     if (action === "start") {
       const mins = Number(document.querySelector(`.act-minutes[data-id="${id}"]`)?.value || 15);
       const data = await api(`/activities/${id}/start-checkin`, {

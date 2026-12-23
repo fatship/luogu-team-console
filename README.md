@@ -81,6 +81,7 @@
   - **设置开始签到**：可为每场活动单独设置签到有效分钟数（默认 15 分钟，1~480 分钟），开启时自动为全体组员生成待签到名册；活动开启期间每 5 秒自动刷新签到明细；
   - **实时签到状态**：显示姓名、洛谷用户名、签到状态、来源、签到时间、IP 地址、MAC 地址；
   - **结束签到**：手动结束，或超过签到截止时间由调度器自动结束；
+  - **删除活动（v0.16.1）**：活动列表「签到明细 / 矩阵」后提供「删除」按钮，确认后连同该活动的全部签到记录与签到矩阵列一并删除；
   - **缺席原因登记**：签到结束后，指导老师可为未签到学生逐条或批量登记「事假 / 病假 / 未请假」及备注；
   - **签到矩阵**：行=学生、列=活动，单元格显示 `✓ 已签到 / 事 / 病 / 未 / — 待处理`，并统计每人出勤次数。
 - **学生端**：登录学生中心后自动弹出待签到提示框，也可在「📋 活动签到」栏目手动签到或查看历史记录；签到记录登录 IP 与主机 MAC 地址（优先由服务器 ARP 表反查，浏览器隐私限制导致无法自动读取时可手动填写），页面驻留期间每分钟轮询新开启的签到。
@@ -440,7 +441,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 - `GET /retired`（当前团队退队名单）、`POST /retired`（body `{student_ids, left_team}`，`left_team=true` 加入名单 / `false` 移出恢复）
 - `GET /groups`（兴趣组列表）、`POST /groups`（创建）、`GET /groups/{id}`（详情）、`PUT /groups/{id}`（编辑名称/颜色/成员）、`DELETE /groups/{id}`
 - `GET /groups/{id}/dashboard?low_days=`（虚拟班级学习状态：做题数/活跃度/团队分布/难度/算法/趋势/需关注名单/成员内容评分）
-- `GET /groups/{id}/activities`、`POST /groups/{id}/activities`（活动列表/新建）、`GET /api/activities/{id}`（签到明细）、`POST /api/activities/{id}/start-checkin`、`POST /api/activities/{id}/close`、`PUT /api/activities/{id}/checkins/{checkin_id}`、`PUT /api/activities/{id}/absences`、`GET /groups/{id}/activity-matrix`（签到矩阵）
+- `GET /groups/{id}/activities`、`POST /groups/{id}/activities`（活动列表/新建）、`GET /api/activities/{id}`（签到明细）、`POST /api/activities/{id}/start-checkin`、`POST /api/activities/{id}/close`、`DELETE /api/activities/{id}`（删除活动及全部签到明细，v0.16.1）、`PUT /api/activities/{id}/checkins/{checkin_id}`、`PUT /api/activities/{id}/absences`、`GET /groups/{id}/activity-matrix`（签到矩阵）
 - 学生端活动接口：`GET /api/student/activities/pending`、`GET /api/student/activities`、`POST /api/student/activities/{id}/checkin`（body `{mac_address}`，记录 IP/MAC）
 - `GET /groups/{id}/luogu-contests`、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（兴趣组官方比赛参与情况与同步，只处理已结束比赛，已有名次不重复查询；兼容 `months=1|3|12|36`）
 - `GET /groups/{id}/contests`（兴趣组比赛积分总榜/参赛明细/比赛清单）、`POST /groups/{id}/contests/sync`（同步组涉及团队的比赛+排行榜）

@@ -13,7 +13,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import async_session
@@ -309,6 +309,22 @@ async def close_checkin(
     a.closed_at = utc_naive_now()
     await session.commit()
     return {"ok": True, "activity": await _activity_out(session, a), "message": "签到已结束，可为未签到学生设置原因"}
+
+
+@router.delete("/api/activities/{activity_id}")
+async def delete_activity(
+    activity_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    """删除活动及其全部签到明细（含签到矩阵中的对应列）。"""
+    a = await _get_activity(session, activity_id)
+    await _admin_group(session, a.group_id, getattr(request.state, "admin_id", 0))
+    title = a.title or f"{a.activity_date} 活动"
+    await session.execute(delete(ActivityCheckin).where(ActivityCheckin.activity_id == a.id))
+    await session.delete(a)
+    await session.commit()
+    return {"ok": True, "message": f"已删除活动「{title}」及其签到记录"}
 
 
 @router.put("/api/activities/{activity_id}/checkins/{checkin_id}")
