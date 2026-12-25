@@ -262,6 +262,10 @@ async def get_activity_detail(
     await _admin_group(session, a.group_id, getattr(request.state, "admin_id", 0))
     await activity_service.auto_close_expired(session)
     await session.refresh(a)
+    # v0.18.3：开启签到后才加入兴趣组的成员，打开明细/矩阵时补齐其待签到行
+    if a.status == "open":
+        await activity_service.ensure_checkins(session, a)
+        await session.commit()
     return {
         "ok": True,
         "activity": await _activity_out(session, a),
@@ -506,6 +510,8 @@ async def student_pending_activities(
     ).all()
     pending = []
     for a, g in rows:
+        # v0.18.3：签到开启后新加入的成员，登录时补齐待签到行
+        await activity_service.ensure_checkins(session, a)
         c = await session.scalar(
             select(ActivityCheckin).where(
                 ActivityCheckin.activity_id == a.id,
@@ -524,6 +530,7 @@ async def student_pending_activities(
             "checkin_minutes": a.checkin_minutes,
             "checkin_deadline_at": _beijing_iso(a.checkin_deadline_at),
         })
+    await session.commit()
     return {"ok": True, "pending": pending, "server_time": activity_service.china_now_str()}
 
 
