@@ -592,6 +592,46 @@ button.danger { background: var(--danger); }
 }
 .csp-round-detail a { color: #b91c1c; }
 .modal-card .csp-round-check { color: #7f1d1d; }
+/* ---- 奖项审批弹窗（证书预览 + 放大） ---- */
+.modal-card.award-review-modal {
+  width: min(840px, 94vw); max-height: 90vh; overflow-y: auto;
+}
+.award-review-grid {
+  display: grid; grid-template-columns: minmax(260px, 1fr) minmax(300px, 1.1fr);
+  gap: 18px; align-items: start;
+}
+.award-review-media, .award-review-form { min-width: 0; }
+.award-review-form { display: flex; flex-direction: column; gap: 6px; }
+.award-cert-preview {
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+  background: #f8fafc; display: flex; flex-direction: column; gap: 8px;
+}
+.award-cert-head { font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+.award-cert-preview img {
+  width: 100%; max-height: 440px; object-fit: contain; display: block;
+  border-radius: 6px; background: #fff; cursor: zoom-in;
+}
+.award-cert-actions { text-align: center; font-size: 12px; }
+.award-cert-actions a { color: var(--brand); text-decoration: none; font-weight: 600; }
+.award-cert-actions a:hover { text-decoration: underline; }
+.image-lightbox {
+  position: fixed; inset: 0; z-index: 1000; background: rgba(15, 23, 42, .88);
+  display: flex; align-items: center; justify-content: center; cursor: zoom-out; padding: 24px;
+}
+.image-lightbox.hidden { display: none; }
+.image-lightbox img {
+  max-width: 94vw; max-height: 92vh; object-fit: contain; display: block;
+  box-shadow: 0 16px 60px rgba(0,0,0,.5); border-radius: 6px;
+}
+.image-lightbox button {
+  position: absolute; top: 16px; right: 22px; width: 38px; height: 38px;
+  border-radius: 50%; border: none; background: rgba(255,255,255,.9); color: #0f172a;
+  font-size: 26px; line-height: 1; cursor: pointer; padding: 0;
+}
+@media (max-width: 760px) {
+  .award-review-grid { grid-template-columns: 1fr; }
+  .award-cert-preview img { max-height: 300px; }
+}
 @media (max-width: 600px) {
   .student-photo-box { flex-direction: column; align-items: center; text-align: center; }
   .student-photo-actions { justify-content: center; }

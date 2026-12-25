@@ -2315,10 +2315,31 @@ async function loadAwardsPage() {
   }).join("");
 }
 
+function openImageLightbox(url) {
+  if (!url) return;
+  $("#imageLightboxImg").src = url;
+  $("#imageLightbox").classList.remove("hidden");
+}
+
+function closeImageLightbox() {
+  $("#imageLightbox").classList.add("hidden");
+  $("#imageLightboxImg").removeAttribute("src");
+}
+
 function openAwardReview(id) {
   const a = _awards.find(x => x.id === id);
   if (!a) return;
   _reviewAwardId = id;
+  const certUrl = a.certificate || "";
+  $("#awardCertPreview").classList.toggle("hidden", !certUrl);
+  $("#awardNoCert").classList.toggle("hidden", !!certUrl);
+  if (certUrl) {
+    $("#awardCertImg").src = certUrl;
+    $("#awardCertViewLink").href = certUrl;
+  } else {
+    $("#awardCertImg").removeAttribute("src");
+    $("#awardCertViewLink").removeAttribute("href");
+  }
   const activity = a.activity_label || a.custom_name || a.title || "未填写竞赛";
   const award = a.award_label || a.custom_award || "未填写奖项";
   const auto = a.level ? `${MEDAL_LABEL[a.level] || a.level}${"★".repeat(Math.max(1, Math.min(3, Number(a.stars) || 1)))}` : "待管理员定级";
@@ -2413,6 +2434,12 @@ function bindCommon() {
   $("#awardStatusFilter").addEventListener("change", loadAwardsPage);
   $("#refreshAwards").addEventListener("click", loadAwardsPage);
   $("#cancelAwardReview").addEventListener("click", closeAwardReview);
+  $("#awardCertImg").addEventListener("click", () => openImageLightbox($("#awardCertImg").getAttribute("src")));
+  $("#imageLightbox").addEventListener("click", closeImageLightbox);
+  $("#imageLightboxClose").addEventListener("click", (e) => { e.stopPropagation(); closeImageLightbox(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#imageLightbox").classList.contains("hidden")) closeImageLightbox();
+  });
   $("#approveAward").addEventListener("click", () => submitAwardReview("approve"));
   $("#rejectAward").addEventListener("click", () => submitAwardReview("reject"));
   $("#rejectFirstRoundAward").addEventListener("click", () => {

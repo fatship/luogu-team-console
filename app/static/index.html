@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=61" />
+  <link rel="stylesheet" href="/assets/styles.css?v=62" />
 </head>
 <body>
   <header class="topbar">
@@ -538,27 +538,41 @@
 
   <!-- 奖项审批弹窗 -->
   <div id="awardModal" class="modal hidden">
-    <div class="modal-card">
+    <div class="modal-card award-review-modal">
       <h3>审批竞赛奖项</h3>
-      <div id="awardModalInfo" class="hint">加载中…</div>
-      <div id="awardRoundNotice" class="csp-round-warning hidden">
-        <div class="csp-round-title">⚠️ CSP-J / CSP-S 证书核对提醒</div>
-        <div>本系统<b>只认可第二轮（上机认证）成绩证书</b>；<b>第一轮成绩不作为收集参考</b>。请打开证书逐项核对后再审批。</div>
-        <div id="awardRoundDetail" class="csp-round-detail"></div>
-        <label class="csp-round-check"><input type="checkbox" id="awardRoundVerified" /> 我已核对证书为第二轮（上机认证）成绩证书</label>
+      <div class="award-review-grid">
+        <div class="award-review-media">
+          <div id="awardCertPreview" class="award-cert-preview hidden">
+            <div class="award-cert-head">证书照片 <span class="hint-inline">点击放大</span></div>
+            <img id="awardCertImg" alt="学生上传的证书照片" title="点击放大查看" />
+            <div class="award-cert-actions">
+              <a id="awardCertViewLink" href="#" target="_blank" rel="noopener">🔗 查看证书原图</a>
+            </div>
+          </div>
+          <div id="awardNoCert" class="hint hidden">该奖项未上传证书照片。</div>
+        </div>
+        <div class="award-review-form">
+          <div id="awardModalInfo" class="hint">加载中…</div>
+          <div id="awardRoundNotice" class="csp-round-warning hidden">
+            <div class="csp-round-title">⚠️ CSP-J / CSP-S 证书核对提醒</div>
+            <div>本系统<b>只认可第二轮（上机认证）成绩证书</b>；<b>第一轮成绩不作为收集参考</b>。请打开证书逐项核对后再审批。</div>
+            <div id="awardRoundDetail" class="csp-round-detail"></div>
+            <label class="csp-round-check"><input type="checkbox" id="awardRoundVerified" /> 我已核对证书为第二轮（上机认证）成绩证书</label>
+          </div>
+          <label>最终奖牌（可修正申报评级）</label>
+          <select id="awardReviewLevel">
+            <option value="diamond">💎 钻石</option><option value="gold">🥇 金牌</option>
+            <option value="silver">🥈 银牌</option><option value="bronze">🥉 铜牌</option>
+            <option value="iron">⚙️ 铁牌</option>
+          </select>
+          <label>星级</label>
+          <select id="awardReviewStars">
+            <option value="1">★</option><option value="2">★★</option><option value="3">★★★</option>
+          </select>
+          <label>审批意见</label>
+          <textarea id="awardReviewNote" placeholder="可填写通过说明或驳回原因"></textarea>
+        </div>
       </div>
-      <label>最终奖牌（可修正申报评级）</label>
-      <select id="awardReviewLevel">
-        <option value="diamond">💎 钻石</option><option value="gold">🥇 金牌</option>
-        <option value="silver">🥈 银牌</option><option value="bronze">🥉 铜牌</option>
-        <option value="iron">⚙️ 铁牌</option>
-      </select>
-      <label>星级</label>
-      <select id="awardReviewStars">
-        <option value="1">★</option><option value="2">★★</option><option value="3">★★★</option>
-      </select>
-      <label>审批意见</label>
-      <textarea id="awardReviewNote" placeholder="可填写通过说明或驳回原因"></textarea>
       <div class="modal-actions">
         <button class="mini" id="cancelAwardReview">取消</button>
         <button class="mini danger hidden" id="rejectFirstRoundAward">驳回（第一轮证书）</button>
@@ -566,6 +580,12 @@
         <button class="primary" id="approveAward">通过</button>
       </div>
     </div>
+  </div>
+
+  <!-- 图片放大预览 -->
+  <div id="imageLightbox" class="image-lightbox hidden" title="点击关闭">
+    <button type="button" id="imageLightboxClose" aria-label="关闭">×</button>
+    <img id="imageLightboxImg" alt="证书大图" />
   </div>
 
   <!-- 修改管理员密码弹窗 -->
@@ -592,6 +612,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=61"></script>
+  <script src="/assets/app.js?v=62"></script>
 </body>
 </html>
