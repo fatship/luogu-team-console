@@ -39,14 +39,22 @@ async def push_problem_to_luogu(
         res: dict[str, Any] = await client.create_problem(
             title=problem.title or "未命名题目",
             difficulty=max(1, min(5, int(problem.difficulty or 1))),
+            background=problem.background or "",
             description=problem.description or "",
             input_format=problem.input_format or "",
             output_format=problem.output_format or "",
             examples=examples,
+            hint=problem.hint or "",
+            tags=[],
         )
         pid = str(res.get("pid") or "").strip()
         if not pid:
             return False, "洛谷未返回题目 PID"
+        # 再按固定约定确认一次属性（数据下载关闭 / 显示分数 OI / 隐藏）
+        try:
+            await client.edit_problem_properties(pid, difficulty=int(problem.difficulty or 1))
+        except Exception:  # noqa: BLE001  属性二次确认失败不影响建题成功
+            pass
         return True, pid
     except Exception as exc:  # noqa: BLE001
         return False, str(exc)[:300]

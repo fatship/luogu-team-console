@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=67" />
+  <link rel="stylesheet" href="/assets/styles.css?v=68" />
 </head>
 <body>
   <header class="topbar">
@@ -91,25 +91,120 @@
       <!-- 拓展题库管理 -->
       <div class="tc-pane hidden" id="tcPaneProblems">
         <div class="tc-owner-note">📌 本栏目所有题目与测试数据均归属当前管理员账号，团队仅以关联方式挂载；日后移除团队，题目与测试数据仍会完整保留，可随时重新关联到其他团队。</div>
-        <section class="panel">
-          <h2>📄 Markdown 整题导入 <span class="hint-inline">粘贴完整题面，自动解析并分配至洛谷题库</span></h2>
-          <div class="hint">支持洛谷题面结构：<code># 标题</code>、<code>## 题目背景</code>、<code>## 题目描述</code>、<code>## 输入格式</code>、<code>## 输出格式</code>、<code>## 样例 #1</code>、<code>## 提示</code>。默认先存本系统并自动推送洛谷；若推送失败，本地题目仍保留，可稍后点「推送洛谷」重试。</div>
-          <div class="form">
-            <textarea id="mdProblemText" rows="10" placeholder="在此粘贴完整题目的 Markdown 代码…"></textarea>
-            <div class="row">
-              <input id="mdTitleOverride" placeholder="题目标题（可选，留空则取 # 标题）" />
-              <label class="tc-check"><input type="checkbox" id="mdAutoPush" checked /> 导入后自动分配至洛谷题库</label>
+        <section class="panel" id="wizardPanel">
+          <h2>➕ 新建题目 <span class="hint-inline">按洛谷题库添加流程：题面 → 题目设置 → 上传测试数据</span>
+            <button class="mini" id="wzResetNew">新建/重置</button></h2>
+          <div class="tc-wizard-steps">
+            <button type="button" class="tc-wstep active" data-wstep="1">1. 添加题面</button>
+            <button type="button" class="tc-wstep" data-wstep="2">2. 题目设置</button>
+            <button type="button" class="tc-wstep" data-wstep="3">3. 上传测试数据</button>
+          </div>
+
+          <!-- 第 1 步：题面 -->
+          <div class="tc-wpane" id="tcWizStep1">
+            <div class="tc-md-import">
+              <button type="button" class="mini" id="toggleMdPaste">📄 从 Markdown 整题代码快速填充</button>
+              <span class="hint-inline">粘贴洛谷题面 Markdown，自动解析填入下方各栏</span>
             </div>
-            <div class="tc-team-checks" id="mdTeamChecks"></div>
-            <div><button class="primary" id="importMdProblem">解析并导入题库</button></div>
-            <div id="mdImportResult" class="tc-result hidden"></div>
+            <div class="form hidden" id="mdPasteBox">
+              <textarea id="mdProblemText" rows="8" placeholder="在此粘贴完整题目的 Markdown 代码（支持 # 标题、## 题目描述、## 样例 #1 等）…"></textarea>
+              <div><button type="button" class="mini" id="mdParseOnly">解析并填入表单</button></div>
+              <div id="mdImportResult" class="tc-result hidden"></div>
+            </div>
+            <div class="form">
+              <label class="tc-field-label">标题</label>
+              <input id="wzTitle" placeholder="题目标题" />
+              <label class="tc-field-label">题目背景</label>
+              <textarea id="wzBackground" rows="2" placeholder="题目背景（可选）"></textarea>
+              <label class="tc-field-label">题目描述</label>
+              <textarea id="wzDescription" rows="6" placeholder="题目描述"></textarea>
+              <div class="row">
+                <div style="flex:1"><label class="tc-field-label">输入格式</label>
+                  <textarea id="wzInput" rows="3" placeholder="输入格式"></textarea></div>
+                <div style="flex:1"><label class="tc-field-label">输出格式</label>
+                  <textarea id="wzOutput" rows="3" placeholder="输出格式"></textarea></div>
+              </div>
+              <label class="tc-field-label">样例（按洛谷「样例 #1 / #2…」顺序添加）</label>
+              <div id="wzExamples"></div>
+              <label class="tc-field-label">提示</label>
+              <textarea id="wzHint" rows="3" placeholder="提示（可选）"></textarea>
+              <div class="tc-wiz-actions">
+                <span class="hint-inline">下一步将进入题目设置，届时再选择难度、标签与团队</span>
+                <span class="spacer"></span>
+                <button type="button" class="primary" id="wzStep1Next">下一步：题目设置 →</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第 2 步：题目设置 -->
+          <div class="tc-wpane hidden" id="tcWizStep2">
+            <div class="form">
+              <div class="row">
+                <div style="flex:1"><label class="tc-field-label">题目难度</label>
+                  <select id="wzDifficulty">
+                    <option value="1">入门（洛谷 1）</option>
+                    <option value="2">普及−（洛谷 2）</option>
+                    <option value="3">普及/提高−（洛谷 4）</option>
+                    <option value="4">提高+/省选−（洛谷 6）</option>
+                    <option value="5">省选/NOI−（洛谷 7）</option>
+                  </select></div>
+                <div style="flex:2"><label class="tc-field-label">题目标签（逗号分隔，如 顺序结构, 分支结构）</label>
+                  <input id="wzTags" placeholder="顺序结构, 循环结构" /></div>
+                <div style="flex:1"><label class="tc-field-label">默认时间限制 (ms)</label>
+                  <input id="wzTime" type="number" value="1000" /></div>
+                <div style="flex:1"><label class="tc-field-label">默认空间限制 (MiB)</label>
+                  <input id="wzMem" type="number" value="256" /></div>
+              </div>
+              <label class="tc-field-label">添加到对应团队的团队题库</label>
+              <div id="wzTeamChecks" class="tc-team-checks"></div>
+              <label class="tc-field-label">题目设置 · 固定项（按本系统约定，暂不可选其他选项）</label>
+              <div class="tc-fixed-settings">
+                <div class="tc-fixed-row"><span>数据下载</span><b>🔒 关闭</b></div>
+                <div class="tc-fixed-row"><span>显示分数</span><b>🔒 显示分数（OI 模式）</b></div>
+                <div class="tc-fixed-row"><span>题目状态</span><b>🔒 隐藏</b></div>
+                <div class="hint">推送洛谷时将按以上固定值设置；题目附件暂不开放。记分方式固定为「加和（Subtask #0）」。</div>
+              </div>
+              <div class="tc-wiz-actions">
+                <button type="button" class="mini" id="wzStep2Prev">← 上一步</button>
+                <span class="spacer"></span>
+                <button type="button" class="primary" id="wzStep2Next">下一步：上传测试数据 →</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 第 3 步：上传测试数据 -->
+          <div class="tc-wpane hidden" id="tcWizStep3">
+            <div id="wzSavedBanner" class="tc-result hidden"></div>
+            <div class="form">
+              <div class="hint">上传洛谷规范的数据包 zip（扁平 <code>.in</code>/<code>.out</code>，可含 <code>config.yml</code>），或一次选择多组 <code>.in</code>/<code>.out</code> 文件；同名自动配对。单个文件 ≤5MB，zip ≤50MB。</div>
+              <div class="row">
+                <input type="file" id="wzTestFiles" multiple accept=".in,.out,.zip" />
+                <button type="button" class="primary" id="wzUploadTests" style="flex:0 0 auto">上传数据</button>
+              </div>
+              <label class="tc-field-label">一键填充（填好下方数值后点「一键填充」，应用到全部数据点）</label>
+              <div class="row tc-fill-row">
+                <input id="wzFillTime" type="number" value="1000" placeholder="时间 ms" />
+                <input id="wzFillMem" type="number" value="256" placeholder="空间 MiB" />
+                <input id="wzFillSubtask" type="number" value="0" placeholder="子任务" />
+                <input id="wzFillScore" type="number" value="10" placeholder="分值" />
+                <button type="button" class="mini" id="wzApplyFill" style="flex:0 0 auto">一键填充</button>
+              </div>
+              <div class="tc-fixed-row"><span>记分方式</span><b>🔒 加和（Subtask #0）</b></div>
+              <div id="wzCaseTable" class="tc-list"></div>
+              <div class="tc-wiz-actions">
+                <button type="button" class="mini" id="wzStep3Prev">← 上一步</button>
+                <span class="spacer"></span>
+                <a class="mini" id="wzExportZip" href="#" download>⬇ 导出洛谷数据包（zip）</a>
+                <button type="button" class="mini primary" id="wzPushLuogu">🔗 推送题面与设置到洛谷</button>
+              </div>
+              <div class="hint">洛谷上传测试数据需要人工输入图形验证码，本系统不代为绕过账号安全校验。请点「导出洛谷数据包」，在洛谷本题「数据设置 → 上传数据」上传该 zip 并填验证码；<code>config.yml</code> 已写好各测试点时间、空间、子任务与分值，无需在洛谷网页逐项重填。</div>
+            </div>
           </div>
         </section>
         <section class="panel">
           <h2>本系统拓展题库 <span class="hint-inline" id="tcProblemSummary"></span>
-            <button class="mini primary" id="openProblemForm">+ 模拟洛谷表单建题</button>
             <button class="mini" id="refreshTcProblems">刷新</button></h2>
-          <div class="hint">题目题面、样例、标签、时限与测试数据均存本系统；可一键推送到洛谷题库，并勾选添加到对应团队的团队题库。支持按洛谷题面格式编辑，方便移植。</div>
+          <div class="hint">题目题面、样例、标签与测试数据均存本系统；点「编辑」可在上方三步向导中修改题面、设置与测试数据，也可单独推送题面到洛谷或导出洛谷数据包。</div>
           <div id="tcProblemList" class="tc-list"></div>
         </section>
         <section class="panel">
@@ -644,7 +739,7 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=67"></script>
-  <script src="/assets/team_content.js?v=67"></script>
+  <script src="/assets/app.js?v=68"></script>
+  <script src="/assets/team_content.js?v=68"></script>
 </body>
 </html>

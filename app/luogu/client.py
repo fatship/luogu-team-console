@@ -20,6 +20,9 @@ import httpx
 BASE_URL = "https://www.luogu.com.cn"
 USER_AGENT = "LuoguCoachWorkbench/1.0 (+coach-tool)"
 
+# 本系统 1~5 难度 -> 洛谷 ProblemDifficulty（0~8）
+LOCAL_DIFF_TO_LUOGU = {1: 1, 2: 2, 3: 4, 4: 6, 5: 7}
+
 # 洛谷提交状态码 -> 中文（常用值，覆盖大部分情况）
 STATUS_MAP = {
     0: "等待",
@@ -443,6 +446,9 @@ class LuoguClient:
         example_input: str = "",
         example_output: str = "",
         examples: list[dict[str, str]] | None = None,
+        background: str = "",
+        hint: str = "",
+        tags: list[int] | None = None,
     ) -> dict:
         """在洛谷创建一道题。返回 {"pid": ...}。"""
         if examples is None:
@@ -451,19 +457,47 @@ class LuoguClient:
                 if example_input or example_output
                 else []
             )
+        # 本系统约定：数据下载关闭、显示分数（OI 模式）、题目状态隐藏
         settings = {
             "title": title,
-            "difficulty": difficulty,
+            "difficulty": LOCAL_DIFF_TO_LUOGU.get(int(difficulty), 1),
+            "background": background,
             "description": description,
             "inputFormat": input_format,
             "outputFormat": output_format,
             "examples": examples,
+            "hint": hint,
             "limits": {"time": [1000], "memory": [256]},
             "provider": "",
             "source": "",
-            "tags": [],
+            "tags": tags or [],
+            "allowDataDownload": False,
+            "showScore": True,
+            "flag": 0,
         }
         return await self._post("/fe/api/problem/new", {"settings": settings})
+
+    async def edit_problem_properties(
+        self,
+        pid: str,
+        difficulty: int = 1,
+        tags: list[int] | None = None,
+    ) -> dict:
+        """按本系统固定约定设置洛谷题目属性（题目设置页最后三项）。
+
+        数据下载=关闭、显示分数=显示分数（OI 模式）、题目状态=隐藏。
+        """
+        payload = {
+            "difficulty": LOCAL_DIFF_TO_LUOGU.get(int(difficulty), 1),
+            "tags": tags or [],
+            "flag": 0,
+            "showScore": True,
+            "removeTranslation": False,
+            "welcomeNewSolution": True,
+            "dataDownloadable": False,
+            "adminComment": "",
+        }
+        return await self._post(f"/fe/api/problem/edit/properties/{pid}", payload)
 
     @staticmethod
     def status_text(code: int) -> str:

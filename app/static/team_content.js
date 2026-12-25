@@ -1,4 +1,4 @@
-// 团队管理内容（v0.17.0）：管理员归属的拓展题库、测试数据与教学资源
+// 团队管理内容（v0.17.1）：管理员归属的拓展题库（三步向导）与教学资源
 // 依赖 app.js 提供的 $ / $$ / api / apiForm / esc / toast / _teamsCache
 
 let _tcTab = "basic";
@@ -7,6 +7,12 @@ let _tcProblems = [];
 let _tcCourses = [];
 let _tcStandalone = [];
 let _tcModalSubmit = null;
+
+// 三步建题向导状态
+let _tcWizId = null;
+let _tcWizStep = 1;
+let _tcWizCases = [];
+let _tcWizLuoguPid = "";
 
 const TC_DIFF = ["", "入门", "普及-", "普及+/提高", "提高+/省选-", "省选/NOI-"];
 
@@ -32,14 +38,19 @@ function tcTeamNames(ids) {
   }).join(" ");
 }
 
-function tcRefreshMdTeams() {
-  const box = $("#mdTeamChecks");
-  if (box) box.innerHTML = tcTeamChecks("md", []);
+function tcRefreshWizTeams() {
+  const box = $("#wzTeamChecks");
+  const p = _tcWizId ? _tcProblems.find(x => x.id === _tcWizId) : null;
+  if (box) box.innerHTML = tcTeamChecks("wz", p ? p.team_ids : []);
 }
 
 async function tcLoadActive() {
-  tcRefreshMdTeams();
-  if (_tcTab === "problems") return tcLoadProblems();
+  tcRefreshWizTeams();
+  if (_tcTab === "problems") {
+    await tcLoadProblems();
+    if (_tcWizStep === 3 && _tcWizId) await tcWizLoadCases();
+    return;
+  }
   if (_tcTab === "resources") return _tcSub === "courses" ? tcLoadCourses() : tcLoadStandalone();
   return Promise.resolve();
 }
@@ -74,7 +85,7 @@ function tcCloseModal() {
   _tcModalSubmit = null;
 }
 
-// ================= 拓展题库 =================
+// ================= 拓展题库列表 =================
 
 async function tcLoadProblems() {
   const data = await api("/team-content/problems");
@@ -82,7 +93,7 @@ async function tcLoadProblems() {
   $("#tcProblemSummary").textContent = `共 ${_tcProblems.length} 题`;
   const box = $("#tcProblemList");
   if (!_tcProblems.length) {
-    box.innerHTML = `<div class="hint">暂无自建题目。可在上方粘贴完整题面 Markdown 一键导入，或点「模拟洛谷表单建题」。</div>`;
+    box.innerHTML = `<div class="hint">暂无自建题目。请在上方按「1.题面 → 2.题目设置 → 3.上传测试数据」新建。</div>`;
     return;
   }
   box.innerHTML = _tcProblems.map(p => {
@@ -98,15 +109,14 @@ async function tcLoadProblems() {
         <span class="hint-inline">#${p.id}</span>
       </div>
       <div class="tc-item-meta">
-        <span>⏱ ${p.time_limit_ms}ms · 💾 ${p.memory_limit_mb}MB</span>
         <span>样例 ${(p.examples || []).length} 组 · 测试数据 ${p.testcase_count} 组</span>
         ${(p.tags || []).length ? `<span>标签：${p.tags.map(esc).join("、")}</span>` : ""}
         <span>团队：${tcTeamNames(p.team_ids)}</span>
       </div>
       ${p.push_error ? `<div class="hint" style="color:#b91c1c">洛谷推送失败：${esc(p.push_error)}</div>` : ""}
       <div class="tc-item-actions">
-        <button class="mini primary" onclick="tcEditProblem(${p.id})">编辑</button>
-        <button class="mini" onclick="tcOpenTestdata(${p.id})">测试数据（${p.testcase_count}）</button>
+        <button class="mini primary" onclick="tcEditProblem(${p.id})">编辑 / 测试数据</button>
+        <a class="mini" href="/api/team-content/problems/${p.id}/testdata/export-zip" download>导出洛谷数据包</a>
         <button class="mini" onclick="tcPushProblem(${p.id}, this)">${p.luogu_pid ? "重新推送洛谷" : "推送洛谷"}</button>
         <button class="mini danger" onclick="tcDeleteProblem(${p.id}, '${esc(p.title)}')">删除</button>
       </div>
@@ -114,123 +124,275 @@ async function tcLoadProblems() {
   }).join("");
 }
 
-async function tcImportMarkdown() {
-  const markdown = $("#mdProblemText").value.trim();
-  if (!markdown) { toast("请先粘贴完整题目的 Markdown 代码"); return; }
-  const btn = $("#importMdProblem");
-  btn.disabled = true; btn.textContent = "解析导入中…";
-  const data = await api("/team-content/problems/import-markdown", {
-    method: "POST",
-    body: JSON.stringify({
-      markdown,
-      title: $("#mdTitleOverride").value.trim(),
-      team_ids: tcGetTeams("md"),
-      auto_push: $("#mdAutoPush").checked,
-    }),
-  });
-  btn.disabled = false; btn.textContent = "解析并导入题库";
-  const box = $("#mdImportResult");
-  box.classList.remove("hidden", "fail");
-  box.textContent = data.push_message || data.message || (data.ok ? "导入成功" : "导入失败");
-  if (!data.ok) { box.classList.add("fail"); toast(data.message || "导入失败"); return; }
-  toast(data.push_message || "已导入题库");
-  $("#mdProblemText").value = "";
-  $("#mdTitleOverride").value = "";
-  await tcLoadProblems();
-}
+// ================= 三步向导：1. 添加题面 =================
 
-function tcExampleRowsHtml(examples) {
+function tcWizExamplesHtml(examples) {
   const list = examples && examples.length ? examples : [{ input: "", output: "" }];
-  return `<div id="tcExamples">` + list.map(ex => `
+  return `<div id="wzExamples">` + list.map(ex => `
     <div class="tc-example-row">
       <textarea placeholder="样例输入">${esc(ex.input || "")}</textarea>
       <textarea placeholder="样例输出">${esc(ex.output || "")}</textarea>
       <button type="button" class="mini danger" onclick="this.parentElement.remove()">删除</button>
     </div>`).join("") + `</div>
-    <button type="button" class="mini" id="tcAddExample">+ 添加样例</button>`;
+    <button type="button" class="mini" id="wzAddExample">+ 添加样例</button>`;
 }
 
-function tcCollectExamples() {
-  return $$("#tcExamples .tc-example-row").map(row => ({
+function tcWizCollectExamples() {
+  return $$("#wzExamples .tc-example-row").map(row => ({
     input: row.children[0].value,
     output: row.children[1].value,
   })).filter(ex => ex.input.trim() || ex.output.trim());
 }
 
-function tcOpenProblemForm(p = null) {
-  const isEdit = !!p;
-  const diffOpts = TC_DIFF.map((name, i) =>
-    i === 0 ? "" : `<option value="${i}" ${p && p.difficulty === i ? "selected" : ""}>${name}</option>`
-  ).join("");
-  const body = `
-    <label class="tc-field-label">题目标题 *</label>
-    <input id="tcFTitle" value="${esc(p ? p.title : "")}" placeholder="如：A+B 问题" />
-    <div class="row">
-      <div style="flex:1"><label class="tc-field-label">难度</label>
-        <select id="tcFDiff">${diffOpts}</select></div>
-      <div style="flex:2"><label class="tc-field-label">标签（逗号分隔）</label>
-        <input id="tcFTags" value="${esc(p ? (p.tags || []).join(", ") : "")}" placeholder="顺序结构, 循环结构" /></div>
-      <div style="flex:1"><label class="tc-field-label">时限 (ms)</label>
-        <input id="tcFTime" type="number" value="${p ? p.time_limit_ms : 1000}" /></div>
-      <div style="flex:1"><label class="tc-field-label">内存 (MB)</label>
-        <input id="tcFMem" type="number" value="${p ? p.memory_limit_mb : 256}" /></div>
-    </div>
-    <label class="tc-field-label">题目背景</label>
-    <textarea id="tcFBackground" rows="2">${esc(p ? p.background : "")}</textarea>
-    <label class="tc-field-label">题目描述</label>
-    <textarea id="tcFDescription" rows="5">${esc(p ? p.description : "")}</textarea>
-    <div class="row">
-      <div style="flex:1"><label class="tc-field-label">输入格式</label>
-        <textarea id="tcFInput" rows="3">${esc(p ? p.input_format : "")}</textarea></div>
-      <div style="flex:1"><label class="tc-field-label">输出格式</label>
-        <textarea id="tcFOutput" rows="3">${esc(p ? p.output_format : "")}</textarea></div>
-    </div>
-    <label class="tc-field-label">样例（输入 / 输出成对填写）</label>
-    ${tcExampleRowsHtml(p ? p.examples : [])}
-    <label class="tc-field-label">提示</label>
-    <textarea id="tcFHint" rows="3">${esc(p ? p.hint : "")}</textarea>
-    <label class="tc-field-label">添加到对应团队的团队题库</label>
-    ${tcTeamChecks("pf", p ? p.team_ids : [])}
-    ${isEdit ? "" : `<label class="tc-check"><input type="checkbox" id="tcFAutoPush" /> 保存后自动推送到洛谷题库</label>`}
-  `;
-  tcOpenModal(isEdit ? `编辑题目 · #${p.id}` : "模拟洛谷表单建题", body, "保存题目", () => tcSubmitProblemForm(p ? p.id : null));
-  $("#tcAddExample").addEventListener("click", () => {
-    $("#tcExamples").insertAdjacentHTML("beforeend", `
-      <div class="tc-example-row">
-        <textarea placeholder="样例输入"></textarea>
-        <textarea placeholder="样例输出"></textarea>
-        <button type="button" class="mini danger" onclick="this.parentElement.remove()">删除</button>
-      </div>`);
-  });
+function tcWizFill(p) {
+  $("#wzTitle").value = p ? p.title : "";
+  $("#wzBackground").value = p ? p.background : "";
+  $("#wzDescription").value = p ? p.description : "";
+  $("#wzInput").value = p ? p.input_format : "";
+  $("#wzOutput").value = p ? p.output_format : "";
+  $("#wzHint").value = p ? p.hint : "";
+  $("#wzDifficulty").value = p ? String(p.difficulty || 1) : "1";
+  $("#wzTags").value = p ? (p.tags || []).join(", ") : "";
+  $("#wzTime").value = p ? p.time_limit_ms : 1000;
+  $("#wzMem").value = p ? p.memory_limit_mb : 256;
+  $("#wzFillTime").value = p ? p.time_limit_ms : 1000;
+  $("#wzFillMem").value = p ? p.memory_limit_mb : 256;
+  $("#wzFillSubtask").value = 0;
+  $("#wzFillScore").value = 10;
+  const holder = $("#wzExamples");
+  holder.outerHTML = tcWizExamplesHtml(p ? p.examples : []);
+  tcBind("wzAddExample", "click", tcWizAddExample);
+  tcRefreshWizTeams();
 }
 
-async function tcSubmitProblemForm(pid) {
-  const body = {
-    title: $("#tcFTitle").value.trim(),
-    difficulty: Number($("#tcFDiff").value) || 1,
-    tags: $("#tcFTags").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
-    time_limit_ms: Number($("#tcFTime").value) || 1000,
-    memory_limit_mb: Number($("#tcFMem").value) || 256,
-    background: $("#tcFBackground").value,
-    description: $("#tcFDescription").value,
-    input_format: $("#tcFInput").value,
-    output_format: $("#tcFOutput").value,
-    examples: tcCollectExamples(),
-    hint: $("#tcFHint").value,
-    team_ids: tcGetTeams("pf"),
-    auto_push: !!$("#tcFAutoPush") && $("#tcFAutoPush").checked,
+function tcWizAddExample() {
+  $("#wzExamples").insertAdjacentHTML("beforeend", `
+    <div class="tc-example-row">
+      <textarea placeholder="样例输入"></textarea>
+      <textarea placeholder="样例输出"></textarea>
+      <button type="button" class="mini danger" onclick="this.parentElement.remove()">删除</button>
+    </div>`);
+}
+
+function tcWizReset(p = null) {
+  _tcWizId = p ? p.id : null;
+  _tcWizLuoguPid = p ? (p.luogu_pid || "") : "";
+  _tcWizCases = [];
+  tcWizFill(p);
+  $("#wzSavedBanner").classList.add("hidden");
+  $("#wzCaseTable").innerHTML = `<div class="hint">上传测试数据后，可在此逐点设置时间、空间、子任务与分值。</div>`;
+  $("#wzExportZip").setAttribute("href", "#");
+  $("#mdProblemText").value = "";
+  $("#mdPasteBox").classList.add("hidden");
+  $("#mdImportResult").classList.add("hidden");
+  tcWizStep(1);
+}
+
+function tcWizStep(n) {
+  _tcWizStep = n;
+  $$("[data-wstep]").forEach(b => b.classList.toggle("active", Number(b.dataset.wstep) === n));
+  for (let i = 1; i <= 3; i++) {
+    $("#tcWizStep" + i).classList.toggle("hidden", i !== n);
+  }
+  if (n === 2) tcRefreshWizTeams();
+  if (n === 3 && _tcWizId) tcWizLoadCases();
+}
+
+function tcWizCollectProblem() {
+  return {
+    title: $("#wzTitle").value.trim(),
+    background: $("#wzBackground").value,
+    description: $("#wzDescription").value,
+    input_format: $("#wzInput").value,
+    output_format: $("#wzOutput").value,
+    examples: tcWizCollectExamples(),
+    hint: $("#wzHint").value,
+    difficulty: Number($("#wzDifficulty").value) || 1,
+    tags: $("#wzTags").value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean),
+    time_limit_ms: Number($("#wzTime").value) || 1000,
+    memory_limit_mb: Number($("#wzMem").value) || 256,
+    team_ids: tcGetTeams("wz"),
+    auto_push: false,
   };
-  if (!body.title) { toast("请填写题目标题"); return; }
-  const data = pid
-    ? await api(`/team-content/problems/${pid}`, { method: "PUT", body: JSON.stringify(body) })
-    : await api("/team-content/problems", { method: "POST", body: JSON.stringify(body) });
+}
+
+async function tcParseMdFill() {
+  const markdown = $("#mdProblemText").value.trim();
+  if (!markdown) { toast("请先粘贴题目的 Markdown 代码"); return; }
+  const data = await api("/team-content/problems/import-markdown", {
+    method: "POST",
+    body: JSON.stringify({ markdown, title: "", dry_run: true }),
+  });
+  const box = $("#mdImportResult");
+  if (!data.ok || !data.parsed) {
+    box.classList.remove("hidden"); box.classList.add("fail");
+    box.textContent = data.message || "解析失败";
+    toast(data.message || "解析失败");
+    return;
+  }
+  const p = data.parsed;
+  $("#wzTitle").value = p.title || "";
+  $("#wzBackground").value = p.background || "";
+  $("#wzDescription").value = p.description || "";
+  $("#wzInput").value = p.input_format || "";
+  $("#wzOutput").value = p.output_format || "";
+  $("#wzHint").value = p.hint || "";
+  $("#wzExamples").outerHTML = tcWizExamplesHtml(p.examples || []);
+  tcBind("wzAddExample", "click", tcWizAddExample);
+  if (p.difficulty) $("#wzDifficulty").value = String(p.difficulty);
+  if (p.time_limit_ms) $("#wzTime").value = p.time_limit_ms;
+  if (p.memory_limit_mb) $("#wzMem").value = p.memory_limit_mb;
+  if ((p.tags || []).length) $("#wzTags").value = p.tags.join(", ");
+  box.classList.remove("hidden", "fail");
+  box.textContent = `解析成功：${p.title || "未命名"}，${(p.examples || []).length} 组样例。请核对下方内容后点「下一步」。`;
+  toast("Markdown 已解析并填入题面表单");
+}
+
+async function tcWizSaveProblem() {
+  const body = tcWizCollectProblem();
+  if (!body.title) { toast("请先填写题目标题"); return false; }
+  const url = _tcWizId ? `/team-content/problems/${_tcWizId}` : "/team-content/problems";
+  const data = await api(url, { method: _tcWizId ? "PUT" : "POST", body: JSON.stringify(body) });
   toast(data.message || (data.ok ? "已保存" : "保存失败"));
-  if (data.ok) { tcCloseModal(); await tcLoadProblems(); }
+  if (!data.ok) return false;
+  if (data.id) _tcWizId = data.id;
+  await tcLoadProblems();
+  tcWizShowBanner();
+  return true;
+}
+
+function tcWizShowBanner() {
+  const box = $("#wzSavedBanner");
+  if (!_tcWizId) { box.classList.add("hidden"); return; }
+  const p = _tcProblems.find(x => x.id === _tcWizId);
+  _tcWizLuoguPid = p ? (p.luogu_pid || "") : "";
+  box.classList.remove("hidden", "fail");
+  box.innerHTML = `✅ 题目已保存到本系统（#${_tcWizId}）· ` +
+    (_tcWizLuoguPid
+      ? `洛谷题号：<b>${esc(_tcWizLuoguPid)}</b>`
+      : `洛谷题面尚未推送（可在第 3 步点「推送题面与设置到洛谷」）`) +
+    ` · 固定设置：数据下载关闭 / 显示分数（OI 模式）/ 隐藏`;
+}
+
+async function tcWizStep1Next() {
+  if (!$("#wzTitle").value.trim()) { toast("请先填写题目标题"); return; }
+  tcWizStep(2);
+}
+
+async function tcWizStep2Next() {
+  const ok = await tcWizSaveProblem();
+  if (ok) tcWizStep(3);
 }
 
 async function tcEditProblem(pid) {
   const p = _tcProblems.find(x => x.id === pid) || (await api("/team-content/problems")).items.find(x => x.id === pid);
-  if (p) tcOpenProblemForm(p);
+  if (!p) return;
+  tcWizReset(p);
+  $("#wizardPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ================= 三步向导：3. 上传测试数据 =================
+
+function tcWizCasesHtml(pid, items) {
+  if (!items.length) {
+    return `<div class="hint">还没有测试数据。请在上方选择 zip 或 .in/.out 文件后点「上传数据」。</div>`;
+  }
+  return `<table class="student-table">
+    <thead><tr><th>数据点</th><th>时间 (ms)</th><th>空间 (MiB)</th><th>子任务</th><th>分值</th><th>操作</th></tr></thead>
+    <tbody>` + items.map(c => `<tr>
+      <td class="name">#${c.case_index}: ${esc(c.input_name || "?")} / ${esc(c.output_name || "?")}
+        <div class="sub">输入 ${c.input_size} B · 输出 ${c.output_size} B</div></td>
+      <td><input class="tc-case-input" data-cid="${c.id}" data-k="time_limit_ms" type="number" value="${c.time_limit_ms}" style="width:90px" /></td>
+      <td><input class="tc-case-input" data-cid="${c.id}" data-k="memory_limit_mb" type="number" value="${c.memory_limit_mb}" style="width:80px" /></td>
+      <td><input class="tc-case-input" data-cid="${c.id}" data-k="subtask_id" type="number" value="${c.subtask_id}" style="width:70px" /></td>
+      <td><input class="tc-case-input" data-cid="${c.id}" data-k="score" type="number" value="${c.score}" style="width:70px" /></td>
+      <td>
+        <button type="button" class="mini" onclick="tcWizSaveCase(${c.id}, this)">保存</button>
+        ${c.input_name ? `<a class="mini" href="/api/team-content/problems/${pid}/testdata/${c.id}/input" download>↓in</a>` : ""}
+        ${c.output_name ? `<a class="mini" href="/api/team-content/problems/${pid}/testdata/${c.id}/output" download>↓out</a>` : ""}
+        <button type="button" class="mini danger" onclick="tcWizDeleteCase(${c.id})">×</button>
+      </td>
+    </tr>`).join("") + `</tbody></table>`;
+}
+
+async function tcWizLoadCases() {
+  if (!_tcWizId) return;
+  const data = await api(`/team-content/problems/${_tcWizId}/testdata`);
+  _tcWizCases = data.items || [];
+  $("#wzCaseTable").innerHTML = tcWizCasesHtml(_tcWizId, _tcWizCases);
+  $("#wzExportZip").setAttribute("href", `/api/team-content/problems/${_tcWizId}/testdata/export-zip`);
+  tcWizShowBanner();
+}
+
+function tcWizFillValues() {
+  return {
+    time_limit_ms: Number($("#wzFillTime").value) || 1000,
+    memory_limit_mb: Number($("#wzFillMem").value) || 256,
+    subtask_id: Number($("#wzFillSubtask").value) || 0,
+    score: Number($("#wzFillScore").value) || 0,
+  };
+}
+
+async function tcWizUploadTests() {
+  if (!_tcWizId) { toast("请先完成第 2 步保存题目"); return; }
+  const files = $("#wzTestFiles").files;
+  if (!files.length) { toast("请选择 .in/.out 文件或 zip 数据包"); return; }
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  const vals = tcWizFillValues();
+  for (const [k, v] of Object.entries(vals)) fd.append(k, String(v));
+  const btn = $("#wzUploadTests");
+  btn.disabled = true; btn.textContent = "上传中…";
+  const data = await apiForm(`/team-content/problems/${_tcWizId}/testdata`, { method: "POST", body: fd });
+  btn.disabled = false; btn.textContent = "上传数据";
+  toast(data.message || (data.ok ? "上传成功" : "上传失败"));
+  if (data.ok) {
+    $("#wzTestFiles").value = "";
+    await tcWizLoadCases();
+    await tcLoadProblems();
+  }
+}
+
+async function tcWizApplyFill() {
+  if (!_tcWizId) { toast("请先保存题目"); return; }
+  const data = await api(`/team-content/problems/${_tcWizId}/testdata/batch`, {
+    method: "PUT", body: JSON.stringify(tcWizFillValues()),
+  });
+  toast(data.message || (data.ok ? "已一键填充" : "填充失败"));
+  if (data.ok) await tcWizLoadCases();
+}
+
+async function tcWizSaveCase(cid, btn) {
+  const row = btn.closest("tr");
+  const payload = { time_limit_ms: 1000, memory_limit_mb: 256, subtask_id: 0, score: 10 };
+  row.querySelectorAll(".tc-case-input").forEach(inp => {
+    payload[inp.dataset.k] = Number(inp.value) || 0;
+  });
+  const data = await api(`/team-content/problems/${_tcWizId}/testdata/${cid}`, {
+    method: "PUT", body: JSON.stringify(payload),
+  });
+  toast(data.message || (data.ok ? "已保存" : "保存失败"));
+  if (data.ok) await tcWizLoadCases();
+}
+
+async function tcWizDeleteCase(cid) {
+  if (!confirm("确定删除该测试点吗？")) return;
+  const data = await api(`/team-content/problems/${_tcWizId}/testdata/${cid}`, { method: "DELETE" });
+  toast(data.message || (data.ok ? "已删除" : "删除失败"));
+  if (data.ok) { await tcWizLoadCases(); await tcLoadProblems(); }
+}
+
+async function tcWizPushLuogu() {
+  if (!_tcWizId) { toast("请先保存题目"); return; }
+  const ok = await tcWizSaveProblem();
+  if (!ok) return;
+  const btn = $("#wzPushLuogu");
+  btn.disabled = true; btn.textContent = "推送中…";
+  const data = await api(`/team-content/problems/${_tcWizId}/push-luogu`, { method: "POST" });
+  btn.disabled = false; btn.textContent = "🔗 推送题面与设置到洛谷";
+  toast(data.message || (data.ok ? "推送成功" : "推送失败"));
+  await tcLoadProblems();
+  tcWizShowBanner();
 }
 
 async function tcPushProblem(pid, btn) {
@@ -240,57 +402,15 @@ async function tcPushProblem(pid, btn) {
   btn.disabled = false; btn.textContent = old;
   toast(data.message || (data.ok ? "推送成功" : "推送失败"));
   await tcLoadProblems();
+  if (_tcWizId === pid) tcWizShowBanner();
 }
 
 async function tcDeleteProblem(pid, title) {
   if (!confirm(`确定删除题目「${title}」吗？本系统保存的题面与测试数据将一并删除（不影响已推送到洛谷的题目）。`)) return;
   const data = await api(`/team-content/problems/${pid}`, { method: "DELETE" });
   toast(data.message || (data.ok ? "已删除" : "删除失败"));
-  if (data.ok) await tcLoadProblems();
-}
-
-// ================= 题目测试数据 =================
-
-function tcCasesHtml(pid, items) {
-  if (!items.length) return `<div class="hint">暂无测试数据，请在上方选择成对的 .in / .out 文件上传。</div>`;
-  return items.map(c => `<div class="tc-item">
-    <div class="tc-item-head">
-      <span class="name">测试点 #${c.case_index}</span><span class="spacer"></span>
-      <button type="button" class="mini danger" onclick="tcDeleteTestdata(${pid}, ${c.id})">删除</button>
-    </div>
-    <div class="tc-item-meta">
-      ${c.input_name ? `<a href="/api/team-content/problems/${pid}/testdata/${c.id}/input" download>⬇ ${esc(c.input_name)}（${c.input_size} B）</a>` : `<span>无输入文件</span>`}
-      ${c.output_name ? `<a href="/api/team-content/problems/${pid}/testdata/${c.id}/output" download>⬇ ${esc(c.output_name)}（${c.output_size} B）</a>` : `<span>无输出文件</span>`}
-    </div>
-  </div>`).join("");
-}
-
-async function tcOpenTestdata(pid) {
-  const p = _tcProblems.find(x => x.id === pid);
-  const data = await api(`/team-content/problems/${pid}/testdata`);
-  const items = data.items || [];
-  const body = `
-    <div class="hint">同名 <code>.in</code> / <code>.out</code> 文件自动配为一组；单文件 ≤5MB。测试数据仅存在本系统，可按测试点下载备份。</div>
-    <input type="file" id="tcTestFiles" multiple accept=".in,.out,.txt" />
-    <div class="tc-list">${tcCasesHtml(pid, items)}</div>`;
-  tcOpenModal(`测试数据 · ${p ? p.title : ("#" + pid)}`, body, "上传测试数据", async () => {
-    const files = $("#tcTestFiles").files;
-    if (!files.length) { toast("请选择测试数据文件"); return; }
-    const fd = new FormData();
-    for (const f of files) fd.append("files", f);
-    const res = await apiForm(`/team-content/problems/${pid}/testdata`, { method: "POST", body: fd });
-    toast(res.message || (res.ok ? "上传成功" : "上传失败"));
-    if (res.ok) { tcCloseModal(); await tcLoadProblems(); }
-  });
-}
-
-async function tcDeleteTestdata(pid, caseId) {
-  if (!confirm("确定删除该测试点吗？")) return;
-  const data = await api(`/team-content/problems/${pid}/testdata/${caseId}`, { method: "DELETE" });
-  toast(data.message || (data.ok ? "已删除" : "删除失败"));
   if (data.ok) {
-    const fresh = await api(`/team-content/problems/${pid}/testdata`);
-    $("#tcModalBody .tc-list").innerHTML = tcCasesHtml(pid, fresh.items || []);
+    if (_tcWizId === pid) tcWizReset();
     await tcLoadProblems();
   }
 }
@@ -487,8 +607,19 @@ function tcBind(id, evt, fn) {
 function bindTeamContent() {
   $$("[data-tctab]").forEach(b => b.addEventListener("click", () => tcSwitchTab(b.dataset.tctab)));
   $$("[data-tcsub]").forEach(b => b.addEventListener("click", () => tcSwitchSub(b.dataset.tcsub)));
-  tcBind("importMdProblem", "click", tcImportMarkdown);
-  tcBind("openProblemForm", "click", () => tcOpenProblemForm());
+  $$("[data-wstep]").forEach(b => b.addEventListener("click", () => tcWizStep(Number(b.dataset.wstep))));
+
+  tcBind("wzResetNew", "click", () => tcWizReset());
+  tcBind("toggleMdPaste", "click", () => $("#mdPasteBox").classList.toggle("hidden"));
+  tcBind("mdParseOnly", "click", tcParseMdFill);
+  tcBind("wzStep1Next", "click", tcWizStep1Next);
+  tcBind("wzStep2Prev", "click", () => tcWizStep(1));
+  tcBind("wzStep2Next", "click", tcWizStep2Next);
+  tcBind("wzStep3Prev", "click", () => tcWizStep(2));
+  tcBind("wzUploadTests", "click", tcWizUploadTests);
+  tcBind("wzApplyFill", "click", tcWizApplyFill);
+  tcBind("wzPushLuogu", "click", tcWizPushLuogu);
+  tcBind("wzAddExample", "click", tcWizAddExample);
   tcBind("refreshTcProblems", "click", tcLoadProblems);
 
   tcBind("openCourseForm", "click", () => tcOpenCourseForm());
@@ -506,6 +637,8 @@ function bindTeamContent() {
     try { await _tcModalSubmit(); }
     finally { btn.disabled = false; }
   });
+
+  tcWizFill(null);
 }
 
 // 本文件在 app.js 之后加载，必须在此自行完成绑定（app.js 执行时本文件尚未就绪）

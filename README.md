@@ -125,6 +125,15 @@
   - 资源文件存于 `app/storage/resources/<admin_id>/`，下载均按当前管理员鉴权。
 - **数据表**：`local_problems`、`local_problem_teams`、`problem_test_data`、`teaching_courses`、`course_resources`、`standalone_resources`，由 `create_all` 自动建表，迁移版本 v0.17.0；移除团队接口同步清理 `local_problem_teams` 关联而不删除题目，并修复了 `ScoreSnapshot` 缺失导入。
 
+### 🧙 洛谷三步建题向导与测试数据配置（v0.17.1）
+- 「📚 拓展题库管理」按洛谷题库「添加题目」真实流程改造为三步向导，两步之间可返回修改，点题目列表「编辑」直接回显对应步骤：
+  1. **添加题面**：表单录入标题、难度、题目背景、题目描述、输入/输出格式、多组样例、提示、标签；支持粘贴完整洛谷题面 Markdown，点「解析并填入」调用 `dry_run` 仅回填表单（不直接建题），确认后保存。
+  2. **题目设置**：设置默认时限、内存限制、关联团队；最后三项按本系统约定**固定不可选**——`数据下载：关闭`、`显示分数：显示分数（OI 模式）`、`题目状态：隐藏`；记分方式固定为 `加和（Subtask #0）`。推送洛谷时 `create_problem` 与 `edit_problem_properties` 均带同样的固定设置。
+  3. **上传测试数据**：支持多选 `.in` / `.out` 同名自动配对，也支持直接导入洛谷规范 zip（扁平 `001.in` / `001.out` + 可选 `config.yml`，自动还原每个测试点的时限/内存/子任务/分值）；逐测试点可单独配置时间（ms）、空间（MB）、子任务编号、分值，并支持「一键填充」批量设置；可导出**洛谷规范 zip 数据包**（含 `config.yml`，`timeLimit` 单位 ms、`memoryLimit` 单位 KB）后到洛谷数据设置页上传。
+- **关于洛谷自动化测试数据上传**：洛谷 `/fe/api/problem/generateDataUploadLink/{pid}` 需图形验证码 + OSS 签名上传，本系统不绕过验证码；改为本地完整保存测试数据与配置、导出即可直接上传的合规 zip，管理员在洛谷页面只需上传一次并填验证码，无需逐项重填。
+- **数据表**：`problem_test_data` 新增 `time_limit_ms`、`memory_limit_mb`、`subtask_id`、`score` 四列，迁移版本 v0.17.1（幂等加列，已有数据保留默认值）。
+- 数据库副本端到端验证 22 项全部通过（固定设置、Markdown 解析不入库、表单建题、测试点单改与一键填充、zip 导出/回导还原配置、推送洛谷固定参数）。
+
 ### 👨‍👩‍👧 家长账号与家长中心（v0.13.0）
 - **学生开户**：学生登录后在「信息维护 → 家长账号」里开通家长账号，每个学生**最多 2 个**。填写家长账号（2~30 位、不含空格）、称呼与关系、初始密码（至少 6 位）；家长忘记密码时由学生重置，也可以撤销账号。
 - **家长登录**：登录页 `/login` 有「学生家长登录」「管理员登录」两个并立选项；「学生家长登录」下是学生/家长共用表单，填好账号密码后点横向并排的「进入学生中心」或「进入家长中心」；`/parent/login` 直达同一页面，管理员为 `/admin/login`。家长会话用独立 Cookie `parent_session`，与管理员、学生会话互不通用。
@@ -486,9 +495,9 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 - `GET /groups/{id}/luogu-contests`（兴趣组洛谷官方比赛参与：汇总/学生榜/全部记录/按比赛分组）、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（后台同步组内学生官方比赛成绩，进度复用 `/luogu-contests/sync/status`，含当前比赛名与进度；完成后前端自动刷新榜单）
 - `POST /contests/sync`（同步当前团队比赛，body `{contest_ids:[]}` 全部）、`GET /contests/synced`（已入库比赛列表）
 
-**🆕 管理员归属的拓展题库与教学资源（v0.17.0）**
-- 拓展题库：`GET/POST /api/team-content/problems`、`POST /api/team-content/problems/import-markdown`（body `{markdown, title?, team_ids?, auto_push?}`）、`PUT/DELETE /api/team-content/problems/{pid}`、`POST /api/team-content/problems/{pid}/push-luogu`
-- 测试数据：`GET/POST /api/team-content/problems/{pid}/testdata`（multipart `files`，同名 `.in`/`.out` 自动配对）、`DELETE /api/team-content/problems/{pid}/testdata/{case_id}`、`GET /api/team-content/problems/{pid}/testdata/{case_id}/{input|output}`
+**🆕 管理员归属的拓展题库与教学资源（v0.17.0 / v0.17.1）**
+- 固定设置与拓展题库：`GET /api/team-content/settings-defaults`（v0.17.1 返回不可选题目设置）、`GET/POST /api/team-content/problems`、`POST /api/team-content/problems/import-markdown`（body `{markdown, title?, team_ids?, auto_push?, dry_run?}`；`dry_run=true` 仅解析回填表单，不建题）、`PUT/DELETE /api/team-content/problems/{pid}`、`POST /api/team-content/problems/{pid}/push-luogu`
+- 测试数据（v0.17.1 支持逐点与 zip）：`GET/POST /api/team-content/problems/{pid}/testdata`（multipart `files`，同名 `.in`/`.out` 自动配对或洛谷规范 zip）、`PUT /api/team-content/problems/{pid}/testdata/batch`（一键填充时限/内存/子任务/分值）、`PUT /api/team-content/problems/{pid}/testdata/{case_id}`（单测试点配置）、`GET /api/team-content/problems/{pid}/testdata/export-zip`（导出洛谷规范 zip 含 `config.yml`）、`DELETE /api/team-content/problems/{pid}/testdata/{case_id}`、`GET /api/team-content/problems/{pid}/testdata/{case_id}/{input|output}`
 - 课程资源：`GET/POST /api/team-content/courses`、`PUT/DELETE /api/team-content/courses/{cid}`、`POST /api/team-content/courses/{cid}/resources`（multipart `kind`/`title`/`description`/`url`/`file`）、`PUT/DELETE /api/team-content/courses/{cid}/resources/{rid}`、`GET /api/team-content/courses/{cid}/resources/{rid}/download`
 - 独立文件资源：`GET/POST /api/team-content/resources`、`PUT/DELETE /api/team-content/resources/{rid}`、`GET /api/team-content/resources/{rid}/download`
 

@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+import io
 import json
+import re
 import shutil
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, select
@@ -45,6 +48,26 @@ _ALLOWED_RES_EXT = {
 }
 _MAX_RES_BYTES = 50 * 1024 * 1024
 _MAX_TEST_BYTES = 5 * 1024 * 1024
+_MAX_ZIP_BYTES = 50 * 1024 * 1024
+_MAX_ZIP_ENTRIES = 120
+
+# 本系统统一采用的洛谷题目设置（对应「题目设置」页最后三项，暂不可选其他值）
+FIXED_PROBLEM_SETTINGS = {
+    "allowDataDownload": False,
+    "allowDataDownload_label": "关闭",
+    "showScore": True,
+    "showScore_label": "显示分数（OI 模式）",
+    "flag": 0,
+    "flag_label": "隐藏",
+    "scoringStrategy": {"type": 0, "name": "加和"},
+    "subtask_id_default": 0,
+}
+
+
+@router.get("/settings-defaults")
+async def settings_defaults() -> dict:
+    """前端「题目设置」固定项说明。"""
+    return {"ok": True, "settings": FIXED_PROBLEM_SETTINGS}
 
 
 async def get_session() -> AsyncSession:
@@ -288,6 +311,8 @@ async def import_markdown(
         parsed = md_service.parse_problem_markdown(markdown, str(body.get("title") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if body.get("dry_run"):
+        return {"ok": True, "parsed": parsed, "dry_run": True, "push_message": "解析完成，已填入题面表单"}
     team_ids = await _validate_team_ids(session, admin_id, body.get("team_ids") or [])
     p = LocalProblem(
         owner_admin_id=admin_id,
@@ -402,15 +427,102 @@ async def push_problem(
 # ============================================================
 
 
+def _size_of(rel: str) -> int:
+    p = _safe_rel(rel)
+    return p.stat().st_size if p and p.exists() else 0
+
+
 def _case_dict(c: ProblemTestData) -> dict:
     return {
         "id": c.id,
         "case_index": c.case_index,
         "input_name": c.input_name,
         "output_name": c.output_name,
-        "input_size": (_safe_rel(c.input_path).stat().st_size if _safe_rel(c.input_path) and _safe_rel(c.input_path).exists() else 0),
-        "output_size": (_safe_rel(c.output_path).stat().st_size if _safe_rel(c.output_path) and _safe_rel(c.output_path).exists() else 0),
+        "input_size": _size_of(c.input_path),
+        "output_size": _size_of(c.output_path),
+        "time_limit_ms": int(c.time_limit_ms or 1000),
+        "memory_limit_mb": int(c.memory_limit_mb or 256),
+        "subtask_id": int(c.subtask_id or 0),
+        "score": int(c.score if c.score is not None else 10),
     }
+
+
+def _clamp_case_settings(
+    time_limit_ms: int, memory_limit_mb: int, subtask_id: int, score: int
+) -> tuple[int, int, int, int]:
+    return (
+        max(100, min(600000, int(time_limit_ms or 1000))),
+        max(16, min(1024, int(memory_limit_mb or 256))),
+        max(0, min(100, int(subtask_id or 0))),
+        max(0, min(1000, int(score or 0))),
+    )
+
+
+def _parse_config_yml(raw: bytes) -> dict[str, dict[str, str]]:
+    """解析洛谷 config.yml（无需 PyYAML）：键为 001.in 等输入文件名。"""
+    cfg: dict[str, dict[str, str]] = {}
+    cur: Optional[str] = None
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+        if not line[:1].isspace():
+            m = re.match(r"^([^\s:]+)\s*:\s*(.*)$", line)
+            if m:
+                cur = m.group(1).strip()
+                cfg[cur] = {}
+        elif cur is not None:
+            m = re.match(r"^\s+([A-Za-z]+)\s*:\s*([^\s#]+)", line)
+            if m:
+                cfg[cur][m.group(1).lower()] = m.group(2).strip()
+    return cfg
+
+
+def _extract_zip_pairs(data: bytes) -> tuple[list[dict], dict[str, dict[str, str]]]:
+    """解析洛谷测试数据 zip：扁平 .in/.out 文件 + 可选 config.yml。"""
+    if len(data) > _MAX_ZIP_BYTES:
+        raise HTTPException(status_code=400, detail="zip 压缩包不能超过 50MB")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=400, detail="不是有效的 zip 压缩包") from exc
+    with zf:
+        infos = [i for i in zf.infolist() if not i.is_dir()]
+        if len(infos) > _MAX_ZIP_ENTRIES:
+            raise HTTPException(status_code=400, detail="压缩包内文件不能超过 120 个")
+        by_base: dict[str, dict[str, tuple[str, bytes]]] = {}
+        config: dict[str, dict[str, str]] = {}
+        for info in infos:
+            name = Path(info.filename.replace("\\", "/")).name
+            if "/" in info.filename or "\\" in info.filename or name in ("", ".", ".."):
+                raise HTTPException(status_code=400, detail="zip 内不能包含文件夹，请直接压缩 .in/.out 文件")
+            content = zf.read(info)
+            if len(content) > _MAX_TEST_BYTES:
+                raise HTTPException(status_code=400, detail=f"单个测试数据文件不能超过 5MB：{name}")
+            if name.lower() == "config.yml":
+                config = _parse_config_yml(content)
+                continue
+            ext = Path(name).suffix.lower()
+            if ext not in (".in", ".out"):
+                continue
+            slot = "input" if ext == ".in" else "output"
+            base = Path(name).stem
+            by_base.setdefault(base, {})[slot] = (name, content)
+    pairs = []
+    for base in sorted(by_base.keys()):
+        slots = by_base[base]
+        in_item = slots.get("input")
+        out_item = slots.get("output")
+        if not in_item or not out_item:
+            raise HTTPException(status_code=400, detail=f"测试点 {base} 缺少成对的 .in / .out 文件")
+        cfg = config.get(in_item[0]) or config.get(f"{base}.in") or {}
+        pairs.append({
+            "input_name": in_item[0], "input_data": in_item[1],
+            "output_name": out_item[0], "output_data": out_item[1],
+            "config": cfg,
+        })
+    if not pairs:
+        raise HTTPException(status_code=400, detail="压缩包内未找到成对的 .in / .out 测试数据")
+    return pairs, config
 
 
 @router.get("/problems/{pid}/testdata")
@@ -423,13 +535,21 @@ async def list_testdata(
             select(ProblemTestData).where(ProblemTestData.problem_id == pid).order_by(ProblemTestData.case_index)
         )
     ).all()
-    return {"ok": True, "items": [_case_dict(c) for c in cases]}
+    return {
+        "ok": True,
+        "items": [_case_dict(c) for c in cases],
+        "settings": FIXED_PROBLEM_SETTINGS,
+    }
 
 
 @router.post("/problems/{pid}/testdata")
 async def upload_testdata(
     pid: int,
     files: list[UploadFile] = File(...),
+    time_limit_ms: int = Form(1000),
+    memory_limit_mb: int = Form(256),
+    subtask_id: int = Form(0),
+    score: int = Form(10),
     request: Request = None,
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -437,21 +557,63 @@ async def upload_testdata(
     await _load_problem(session, admin_id, pid)
     if not files:
         raise HTTPException(status_code=400, detail="请选择测试数据文件")
+    default_time, default_mem, default_sub, default_score = _clamp_case_settings(
+        time_limit_ms, memory_limit_mb, subtask_id, score
+    )
 
-    # 按同名主文件名配对 .in / .out；未配对的按顺序两两配对
-    pairs: list[tuple[Optional[UploadFile], Optional[UploadFile]]] = []
+    folder = TESTDATA_DIR / str(pid)
+    folder.mkdir(parents=True, exist_ok=True)
+    existing = (
+        await session.scalars(select(ProblemTestData).where(ProblemTestData.problem_id == pid))
+    ).all()
+    start_idx = len(existing) + 1
+
+    # 单个 zip：按洛谷规范解压 .in/.out 与 config.yml
+    if len(files) == 1 and Path(files[0].filename or "").suffix.lower() == ".zip":
+        pairs, _ = _extract_zip_pairs(await files[0].read())
+        added = 0
+        for offset, item in enumerate(pairs):
+            idx = start_idx + offset
+            cfg = item["config"]
+            t = int(cfg.get("timelimit", default_time) or default_time)
+            # 洛谷 config.yml 的 memoryLimit 单位是 KB
+            mem_kb = int(cfg.get("memorylimit", default_mem * 1024) or default_mem * 1024)
+            mem = max(1, round(mem_kb / 1024))
+            sub = int(cfg.get("subtaskid", default_sub) or default_sub)
+            sc = int(cfg.get("score", default_score) or default_score)
+            t, mem, sub, sc = _clamp_case_settings(t, mem, sub, sc)
+            in_fn = f"{idx:03d}_{uuid.uuid4().hex}.in"
+            out_fn = f"{idx:03d}_{uuid.uuid4().hex}.out"
+            (folder / in_fn).write_bytes(item["input_data"])
+            (folder / out_fn).write_bytes(item["output_data"])
+            session.add(ProblemTestData(
+                problem_id=pid, case_index=idx,
+                input_path=f"testdata/{pid}/{in_fn}", output_path=f"testdata/{pid}/{out_fn}",
+                input_name=item["input_name"], output_name=item["output_name"],
+                time_limit_ms=t, memory_limit_mb=mem, subtask_id=sub, score=sc,
+            ))
+            added += 1
+        await session.commit()
+        return {"ok": True, "message": f"已从 zip 导入 {added} 组测试数据", "items": [
+            _case_dict(c) for c in (await session.scalars(
+                select(ProblemTestData).where(ProblemTestData.problem_id == pid).order_by(ProblemTestData.case_index)
+            )).all()
+        ]}
+
+    # 多个 .in / .out 文件：同名配对，未配对的按顺序两两配对
     by_base: dict[str, dict[str, UploadFile]] = {}
     loose: list[UploadFile] = []
     for f in files:
         name = Path(f.filename or "").name
         ext = Path(name).suffix.lower()
-        if ext in (".in", ".out", ".txt"):
+        if ext in (".in", ".out"):
+            slot = "input" if ext == ".in" else "output"
             base = Path(name).stem
-            slot = "input" if ext in (".in",) else ("output" if ext == ".out" else "")
-            if slot and base:
+            if base:
                 by_base.setdefault(base, {})[slot] = f
                 continue
         loose.append(f)
+    pairs: list[tuple[Optional[UploadFile], Optional[UploadFile]]] = []
     for slots in by_base.values():
         if "input" in slots or "output" in slots:
             pairs.append((slots.get("input"), slots.get("output")))
@@ -460,41 +622,131 @@ async def upload_testdata(
     if len(loose) % 2 == 1:
         pairs.append((loose[-1], None))
     if not pairs:
-        raise HTTPException(status_code=400, detail="未识别到有效的测试数据文件")
+        raise HTTPException(status_code=400, detail="未识别到有效的测试数据文件（支持 .in/.out 或 zip 压缩包）")
 
-    folder = TESTDATA_DIR / str(pid)
-    folder.mkdir(parents=True, exist_ok=True)
-    existing_count = len(
-        (await session.scalars(select(ProblemTestData).where(ProblemTestData.problem_id == pid))).all()
-    )
     added = 0
-    for idx, (inp, outp) in enumerate(pairs, start=existing_count + 1):
+    for offset, (inp, outp) in enumerate(pairs):
+        idx = start_idx + offset
         in_rel = out_rel = ""
         in_name = out_name = ""
         if inp is not None:
             data = await inp.read()
             if len(data) > _MAX_TEST_BYTES:
                 raise HTTPException(status_code=400, detail="单个测试数据文件不能超过 5MB")
-            fn = f"{idx:02d}_{uuid.uuid4().hex}.in"
+            fn = f"{idx:03d}_{uuid.uuid4().hex}.in"
             (folder / fn).write_bytes(data)
             in_rel, in_name = f"testdata/{pid}/{fn}", Path(inp.filename or "").name
         if outp is not None:
             data = await outp.read()
             if len(data) > _MAX_TEST_BYTES:
                 raise HTTPException(status_code=400, detail="单个测试数据文件不能超过 5MB")
-            fn = f"{idx:02d}_{uuid.uuid4().hex}.out"
+            fn = f"{idx:03d}_{uuid.uuid4().hex}.out"
             (folder / fn).write_bytes(data)
             out_rel, out_name = f"testdata/{pid}/{fn}", Path(outp.filename or "").name
-        session.add(
-            ProblemTestData(
-                problem_id=pid, case_index=idx,
-                input_path=in_rel, output_path=out_rel,
-                input_name=in_name, output_name=out_name,
-            )
-        )
+        session.add(ProblemTestData(
+            problem_id=pid, case_index=idx,
+            input_path=in_rel, output_path=out_rel,
+            input_name=in_name, output_name=out_name,
+            time_limit_ms=default_time, memory_limit_mb=default_mem,
+            subtask_id=default_sub, score=default_score,
+        ))
         added += 1
     await session.commit()
-    return {"ok": True, "message": f"已添加 {added} 组测试数据"}
+    return {"ok": True, "message": f"已添加 {added} 组测试数据", "items": [
+        _case_dict(c) for c in (await session.scalars(
+            select(ProblemTestData).where(ProblemTestData.problem_id == pid).order_by(ProblemTestData.case_index)
+        )).all()
+    ]}
+
+
+class CaseSettingsIn(BaseModel):
+    time_limit_ms: int = 1000
+    memory_limit_mb: int = 256
+    subtask_id: int = 0
+    score: int = 10
+
+
+@router.put("/problems/{pid}/testdata/batch")
+async def batch_update_testdata(
+    pid: int, body: CaseSettingsIn,
+    request: Request, session: AsyncSession = Depends(get_session),
+) -> dict:
+    """一键填充：把时间/空间/子任务/分值应用到全部测试点。"""
+    await _load_problem(session, _admin(request), pid)
+    cases = (
+        await session.scalars(select(ProblemTestData).where(ProblemTestData.problem_id == pid))
+    ).all()
+    vals = _clamp_case_settings(
+        body.time_limit_ms, body.memory_limit_mb, body.subtask_id, body.score
+    )
+    for c in cases:
+        c.time_limit_ms, c.memory_limit_mb, c.subtask_id, c.score = vals
+    await session.commit()
+    return {"ok": True, "message": f"已一键填充 {len(cases)} 个测试点", "count": len(cases)}
+
+
+@router.put("/problems/{pid}/testdata/{case_id}")
+async def update_testdata_case(
+    pid: int, case_id: int, body: CaseSettingsIn,
+    request: Request, session: AsyncSession = Depends(get_session),
+) -> dict:
+    """修改单个测试点的时间/空间/子任务/分值。"""
+    await _load_problem(session, _admin(request), pid)
+    c = await session.scalar(
+        select(ProblemTestData).where(ProblemTestData.id == case_id, ProblemTestData.problem_id == pid)
+    )
+    if c is None:
+        raise HTTPException(status_code=404, detail="测试点不存在")
+    c.time_limit_ms, c.memory_limit_mb, c.subtask_id, c.score = _clamp_case_settings(
+        body.time_limit_ms, body.memory_limit_mb, body.subtask_id, body.score
+    )
+    await session.commit()
+    return {"ok": True, "message": "测试点设置已保存", "item": _case_dict(c)}
+
+
+@router.get("/problems/{pid}/testdata/export-zip")
+async def export_luogu_zip(
+    pid: int, request: Request, session: AsyncSession = Depends(get_session)
+):
+    """生成洛谷可直接上传的 zip（扁平 .in/.out + config.yml，含各测试点配置）。"""
+    await _load_problem(session, _admin(request), pid)
+    cases = (
+        await session.scalars(
+            select(ProblemTestData).where(ProblemTestData.problem_id == pid).order_by(ProblemTestData.case_index)
+        )
+    ).all()
+    if not cases:
+        raise HTTPException(status_code=400, detail="请先上传测试数据")
+
+    buf = io.BytesIO()
+    cfg_lines = []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for i, c in enumerate(cases, start=1):
+            in_name = f"{i:03d}.in"
+            out_name = f"{i:03d}.out"
+            in_path = _safe_rel(c.input_path)
+            out_path = _safe_rel(c.output_path)
+            if in_path and in_path.exists():
+                zf.write(in_path, arcname=in_name)
+            if out_path and out_path.exists():
+                zf.write(out_path, arcname=out_name)
+            t, mem, sub, sc = _clamp_case_settings(
+                c.time_limit_ms, c.memory_limit_mb, c.subtask_id, c.score
+            )
+            cfg_lines.extend([
+                f"{in_name}:",
+                f"  timeLimit: {t}",
+                f"  memoryLimit: {mem * 1024}",  # 洛谷 config.yml 单位为 KB
+                f"  subtaskId: {sub}",
+                f"  score: {sc}",
+                "  isPretest: false",
+            ])
+        zf.writestr("config.yml", "\n".join(cfg_lines) + "\n")
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="problem_{pid}_luogu.zip"'},
+    )
 
 
 @router.delete("/problems/{pid}/testdata/{case_id}")

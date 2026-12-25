@@ -1275,3 +1275,32 @@ button.danger { background: var(--danger); }
 }
 .tc-example-row textarea { min-height: 84px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .tc-code { font-family: ui-monospace, Consolas, monospace; }
+
+/* ===== v0.17.1 新建题目三步向导（对齐洛谷添加流程） ===== */
+.tc-wizard-steps { display: flex; gap: 8px; margin: 12px 0 14px; flex-wrap: wrap; }
+.tc-wstep {
+  flex: 1; min-width: 160px; padding: 9px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: #f8fafc; color: var(--muted);
+  font-size: 13.5px; font-weight: 600; cursor: pointer;
+}
+.tc-wstep.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+.tc-wpane.hidden { display: none; }
+.tc-md-import {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; background: #f9fafb;
+}
+.tc-fixed-settings {
+  border: 1px solid #bfdbfe; background: #eff6ff; border-radius: 8px;
+  padding: 10px 14px; display: flex; flex-direction: column; gap: 6px;
+}
+.tc-fixed-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 13px; color: var(--ink); padding: 3px 0;
+}
+.tc-fixed-row b { color: #1e40af; font-weight: 600; }
+.tc-wiz-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
+}
+.tc-wiz-actions .spacer { flex: 1; }
+.tc-fill-row input { min-width: 90px; }

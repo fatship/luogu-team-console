@@ -570,6 +570,17 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     # problem_test_data / teaching_courses / course_resources /
     # standalone_resources）由 create_all 自动建表，均按 owner_admin_id 归属管理员。
     ("v0.17.0", lambda c: None),
+    # v0.17.1：测试点配置（时间/空间/子任务/分值），对齐洛谷「数据设置」页
+    ("v0.17.1", lambda c: (
+        _ensure_column(c, "problem_test_data", "time_limit_ms",
+            "ALTER TABLE problem_test_data ADD COLUMN time_limit_ms INTEGER NOT NULL DEFAULT 1000"),
+        _ensure_column(c, "problem_test_data", "memory_limit_mb",
+            "ALTER TABLE problem_test_data ADD COLUMN memory_limit_mb INTEGER NOT NULL DEFAULT 256"),
+        _ensure_column(c, "problem_test_data", "subtask_id",
+            "ALTER TABLE problem_test_data ADD COLUMN subtask_id INTEGER NOT NULL DEFAULT 0"),
+        _ensure_column(c, "problem_test_data", "score",
+            "ALTER TABLE problem_test_data ADD COLUMN score INTEGER NOT NULL DEFAULT 10"),
+    )),
 ]
 
 

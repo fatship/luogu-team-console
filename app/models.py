@@ -810,6 +810,10 @@ class ProblemTestData(Base):
     output_path: Mapped[str] = mapped_column(String(300), default="")
     input_name: Mapped[str] = mapped_column(String(200), default="")
     output_name: Mapped[str] = mapped_column(String(200), default="")
+    time_limit_ms: Mapped[int] = mapped_column(Integer, default=1000)
+    memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+    subtask_id: Mapped[int] = mapped_column(Integer, default=0)
+    score: Mapped[int] = mapped_column(Integer, default=10)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
