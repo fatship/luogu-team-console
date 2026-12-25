@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=63" />
+  <link rel="stylesheet" href="/assets/styles.css?v=64" />
 </head>
 <body>
   <header class="topbar">
@@ -348,30 +348,6 @@
         <div class="hint" id="autoSyncDetail">仅执行增量任务：成员名册 upsert、按 record_id 增量拉取提交、本地成绩快照、团队比赛增量同步、公开赛增量同步（近 30 天已结束比赛，已有名次自动跳过）；不做全量历史回拉或已完成榜单重算。</div>
       </section>
 
-      <div class="grid-2">
-        <section class="panel">
-          <h2>作业 / 训练</h2>
-          <div id="assignments" class="list"></div>
-          <div class="form">
-            <input id="aTitle" placeholder="作业标题" />
-            <textarea id="aDesc" placeholder="描述（可选）"></textarea>
-            <input id="aPids" placeholder="题目列表，逗号分隔，如 P1000,P1001" />
-            <button id="createAssignment">创建作业（并建洛谷题单）</button>
-          </div>
-        </section>
-        <section class="panel">
-          <h2>比赛</h2>
-          <div id="contests" class="list"></div>
-          <div class="form">
-            <input id="cName" placeholder="比赛名称" />
-            <input id="cStart" type="datetime-local" />
-            <input id="cEnd" type="datetime-local" />
-            <input id="cPids" placeholder="题目列表，逗号分隔" />
-            <button id="createContest">创建比赛（并建洛谷比赛）</button>
-          </div>
-        </section>
-      </div>
-
       <section class="panel">
         <h2>自建题目</h2>
         <div class="form">
@@ -610,6 +586,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=63"></script>
+  <script src="/assets/app.js?v=64"></script>
 </body>
 </html>

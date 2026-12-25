@@ -1998,26 +1998,6 @@ function updateSyncScopeHint() {
     (uid ? "只更新该学生的提交。" : "活跃度按最近提交时间判定；首次同步前无记录的学生不计入活跃范围。");
 }
 
-async function loadAssignments() {
-  const list = await api("/assignments");
-  const box = $("#assignments");
-  if (!list.length) { box.innerHTML = `<div class="hint">暂无作业。</div>`; return; }
-  box.innerHTML = list.map(a => `<div class="row-item"><div>
-    <div class="name">${esc(a.title)}</div>
-    <div class="sub">${a.kind === "contest" ? "比赛型" : "题单型"} · ${esc(a.status)}${a.due_at ? " · 截止 " + fmtTime(a.due_at) : ""}</div>
-    </div><div class="spacer"></div>${a.luogu_training_id ? `<span class="tag">题单 #${a.luogu_training_id}</span>` : ""}</div>`).join("");
-}
-
-async function loadContests() {
-  const list = await api("/contests");
-  const box = $("#contests");
-  if (!list.length) { box.innerHTML = `<div class="hint">暂无比赛。</div>`; return; }
-  box.innerHTML = list.map(c => `<div class="row-item"><div>
-    <div class="name">${esc(c.name)}</div>
-    <div class="sub">洛谷 #${c.luogu_contest_id} · ${fmtTime(c.start_time)} ~ ${fmtTime(c.end_time)}</div>
-    </div></div>`).join("");
-}
-
 async function loadRules() {
   const list = await api("/rules");
   const box = $("#rules");
@@ -2030,7 +2010,7 @@ async function loadRules() {
 }
 
 async function loadOpsPage() {
-  await Promise.all([loadAssignments(), loadContests(), loadRules(), loadSyncScope(), loadAutoSync()]);
+  await Promise.all([loadRules(), loadSyncScope(), loadAutoSync()]);
 }
 
 let _autoSyncEnabled = true;
@@ -2168,22 +2148,6 @@ function bindSync() {
 }
 
 function bindOps() {
-  $("#createAssignment").addEventListener("click", async () => {
-    const pids = $("#aPids").value.split(",").map(s => s.trim()).filter(Boolean);
-    const data = await api("/assignments", { method: "POST", body: JSON.stringify({
-      title: $("#aTitle").value, description: $("#aDesc").value, kind: "training", pids }) });
-    toast(data.message); if (data.ok) loadAssignments();
-  });
-  $("#createContest").addEventListener("click", async () => {
-    const pids = $("#cPids").value.split(",").map(s => s.trim()).filter(Boolean);
-    const scores = {}; pids.forEach(p => scores[p] = 100);
-    const data = await api("/contests", { method: "POST", body: JSON.stringify({
-      name: $("#cName").value, rule_type: 4,
-      start_time: $("#cStart").value ? new Date($("#cStart").value).toISOString() : null,
-      end_time: $("#cEnd").value ? new Date($("#cEnd").value).toISOString() : null,
-      pids, scores }) });
-    toast(data.message); if (data.ok) loadContests();
-  });
   $("#createProblem").addEventListener("click", async () => {
     const data = await api("/problems", { method: "POST", body: JSON.stringify({
       title: $("#pTitle").value, description: $("#pDesc").value,
