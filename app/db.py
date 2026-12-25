@@ -581,6 +581,10 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
         _ensure_column(c, "problem_test_data", "score",
             "ALTER TABLE problem_test_data ADD COLUMN score INTEGER NOT NULL DEFAULT 10"),
     )),
+    # v0.18.0：洛谷「入门与面试」公开题库本地缓存（luogu_bank_tags /
+    # luogu_bank_problems / luogu_bank_problem_tags / luogu_bank_meta）
+    # 由 create_all 自动建表，用于算法分类检索与按难度/标签推荐题目。
+    ("v0.18.0", lambda c: None),
 ]
 
 

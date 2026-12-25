@@ -1304,3 +1304,90 @@ button.danger { background: var(--danger); }
 }
 .tc-wiz-actions .spacer { flex: 1; }
 .tc-fill-row input { min-width: 90px; }
+
+/* ===== v0.18.0 洛谷题库算法分类（入门与面试 B 类） ===== */
+.bank-stats { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 12px; }
+.bank-stat {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+  border: 1px solid var(--line); border-radius: 999px; background: #f8fafc;
+  font-size: 12px; color: var(--muted);
+}
+.bank-stat i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.bank-stat b { color: var(--ink); }
+.bank-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 14px; align-items: start; }
+.bank-sidebar {
+  border: 1px solid var(--line); border-radius: 10px; background: #f8fafc;
+  padding: 10px; max-height: 720px; overflow-y: auto; position: sticky; top: 12px;
+}
+.bank-side-tabs { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+.bank-side-tabs .mini.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+.bank-cat-all {
+  width: 100%; text-align: left; padding: 8px 10px; border-radius: 7px;
+  border: 1px solid var(--line); background: #fff; cursor: pointer;
+  font-size: 13px; font-weight: 600; color: var(--ink); margin-bottom: 8px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.bank-cat-all.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+.bank-hint { font-size: 12px; color: var(--muted); padding: 4px 6px 8px; }
+.bank-cat-row {
+  display: flex; align-items: center; gap: 4px; border-radius: 6px;
+  padding: 3px 4px; font-size: 13px;
+}
+.bank-cat-row:hover { background: #eef2ff; }
+.bank-cat-row.active { background: #dbeafe; }
+.bank-cat-row.child { padding-left: 4px; font-size: 12.5px; }
+.bank-caret {
+  border: none; background: transparent; width: 18px; height: 22px;
+  cursor: pointer; color: var(--muted); font-size: 11px; padding: 0; flex: none;
+}
+.bank-caret.blank { cursor: default; }
+.bank-cat-btn {
+  flex: 1; text-align: left; border: none; background: transparent;
+  cursor: pointer; padding: 3px 2px; color: var(--ink); font-size: inherit;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.bank-cat-count { font-size: 11px; color: var(--muted); flex: none; padding-right: 4px; }
+.bank-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.bank-filters input { flex: 1; min-width: 190px; }
+.bank-filters select { min-width: 130px; }
+.bank-recommend-bar {
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  padding: 9px 11px; border: 1px solid #bfdbfe; background: #eff6ff;
+  border-radius: 8px; margin-bottom: 10px; font-size: 13px;
+}
+.bank-recommend-bar select { min-width: 190px; }
+.bank-recommend-bar input { width: 105px; }
+.bank-rec-result {
+  border: 1px solid #bfdbfe; background: #f8fbff; border-radius: 8px;
+  padding: 10px 12px; margin-bottom: 12px;
+}
+.bank-rec-result.hidden { display: none; }
+.bank-rec-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 6px; }
+.bank-rec-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 5px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+.bank-rec-row a { font-family: ui-monospace, Consolas, monospace; font-weight: 600; color: var(--brand); }
+.bank-list-head { font-size: 14px; padding: 4px 0 8px; border-bottom: 1px solid var(--line); }
+.bank-list { display: flex; flex-direction: column; }
+.bank-problem-row {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 13px;
+}
+.bank-problem-row:hover { background: #f8fafc; }
+.bank-pid {
+  font-family: ui-monospace, Consolas, monospace; font-weight: 700;
+  color: var(--brand); min-width: 62px; text-decoration: none;
+}
+.bank-title { flex: 1; min-width: 180px; color: var(--ink); }
+.bank-diff { color: #fff; border-radius: 4px; padding: 2px 7px; font-size: 11.5px; white-space: nowrap; }
+.bank-rate { color: var(--muted); font-size: 12px; min-width: 72px; }
+.bank-tags { display: flex; gap: 4px; flex-wrap: wrap; max-width: 460px; }
+.bank-chip {
+  border: 1px solid var(--line); background: #f1f5f9; color: var(--muted);
+  border-radius: 999px; padding: 1px 7px; font-size: 11px; cursor: pointer;
+}
+.bank-chip.alg { background: #ecfeff; border-color: #a5f3fc; color: #0e7490; }
+.bank-chip:hover { border-color: var(--brand); color: var(--brand); }
+.bank-pager { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 12px 0 4px; }
+@media (max-width: 900px) {
+  .bank-layout { grid-template-columns: 1fr; }
+  .bank-sidebar { position: static; max-height: 320px; }
+}

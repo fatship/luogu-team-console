@@ -358,6 +358,28 @@ class LuoguClient:
             params["keyword"] = keyword
         return self._unwrap(await self._get("/problem/list", content_only=True, params=params))
 
+    async def get_tags_full(self) -> list[dict]:
+        """获取洛谷官方全量标签（含 id/name/type/parent），用于题库分类。"""
+        data = await self._get("/_lfe/tags")
+        tags = data.get("tags") or data.get("data", {}).get("tags") or []
+        return list(tags)
+
+    async def list_problems_by_type(
+        self, problem_type: str = "B", page: int = 1
+    ) -> dict:
+        """按题库类型分页拉取题目（lentille JSON，含难度与官方标签 ID）。
+
+        problem_type: B=入门与面试，P=主题库，T=团队题库（需登录凭证）。
+        返回 {"problems": {"count": N, "perPage": 50, "result": [...]}, "filter": ...}。
+        """
+        return self._unwrap(
+            await self._get(
+                "/problem/list",
+                lentille=True,
+                params={"type": problem_type, "page": page},
+            )
+        )
+
     async def get_record_list(
         self,
         *,

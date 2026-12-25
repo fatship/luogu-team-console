@@ -882,3 +882,74 @@ class StandaloneResource(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
     )
+
+
+class LuoguBankTag(Base):
+    """洛谷官方标签快照（来自 /_lfe/tags）。
+
+    type: 1=区域 2=算法 3=来源 4=年份 5=特殊题目 6=其他；
+    parent 为空表示一级标签。
+    """
+
+    __tablename__ = "luogu_bank_tags"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), default="")
+    type: Mapped[int] = mapped_column(Integer, default=2, index=True)
+    parent: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class LuoguBankProblem(Base):
+    """洛谷公开题库题目本地缓存（当前同步「入门与面试」B 类题库）。
+
+    难度 difficulty 为洛谷官方 ProblemDifficulty 0~8；
+    标签通过 luogu_bank_problem_tags 关联，供分类检索与后续推荐使用。
+    """
+
+    __tablename__ = "luogu_bank_problems"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pid: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    type: Mapped[str] = mapped_column(String(10), default="B", index=True)
+    name: Mapped[str] = mapped_column(String(300), default="")
+    difficulty: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    full_score: Mapped[int] = mapped_column(Integer, default=100)
+    total_submit: Mapped[int] = mapped_column(Integer, default=0)
+    total_accepted: Mapped[int] = mapped_column(Integer, default=0)
+    flag: Mapped[int] = mapped_column(Integer, default=5)
+    provider_name: Mapped[str] = mapped_column(String(100), default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class LuoguBankProblemTag(Base):
+    """公开题库题目与洛谷官方标签的关联。"""
+
+    __tablename__ = "luogu_bank_problem_tags"
+    __table_args__ = (
+        UniqueConstraint("problem_id", "tag_id", name="uq_bank_problem_tag"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    problem_id: Mapped[int] = mapped_column(
+        ForeignKey("luogu_bank_problems.id"), index=True
+    )
+    tag_id: Mapped[int] = mapped_column(
+        ForeignKey("luogu_bank_tags.id"), index=True
+    )
+
+
+class LuoguBankMeta(Base):
+    """公开题库同步元信息（键值对）。"""
+
+    __tablename__ = "luogu_bank_meta"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )

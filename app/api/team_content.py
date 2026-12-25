@@ -31,6 +31,7 @@ from ..models import (
     TeachingCourse,
     Team,
 )
+from ..services import luogu_bank as bank_service
 from ..services import problem_markdown as md_service
 from ..services import problem_push as push_service
 
@@ -1107,3 +1108,62 @@ async def download_standalone(
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail="文件不存在")
     return FileResponse(path, filename=r.file_name or path.name)
+
+
+# ---------- v0.18.0：洛谷题库算法分类（入门与面试 B 类） ----------
+
+@router.get("/luogu-bank/overview")
+async def bank_overview(session: AsyncSession = Depends(get_session)) -> dict:
+    """算法分类树（含题数）、难度分布、其他标签页与同步状态。"""
+    return await bank_service.overview(session)
+
+
+@router.post("/luogu-bank/sync")
+async def bank_sync(session: AsyncSession = Depends(get_session)) -> dict:
+    """从洛谷全量同步「入门与面试」题库及官方标签（公开接口，无需登录凭证）。"""
+    try:
+        return await bank_service.sync_bank(session)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"同步洛谷题库失败：{exc}")
+
+
+@router.get("/luogu-bank/problems")
+async def bank_problems(
+    tag_id: Optional[int] = None,
+    difficulty: Optional[str] = None,
+    keyword: str = "",
+    page: int = 1,
+    per_page: int = 30,
+    sort: str = "pid",
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """按分类/难度/关键词分页检索题目。"""
+    return await bank_service.query_problems(
+        session,
+        tag_id=tag_id,
+        difficulty=difficulty,
+        keyword=keyword,
+        page=page,
+        per_page=per_page,
+        sort=sort,
+    )
+
+
+@router.get("/luogu-bank/recommend")
+async def bank_recommend(
+    uid: Optional[int] = None,
+    tag_ids: Optional[str] = None,
+    min_difficulty: Optional[int] = None,
+    max_difficulty: Optional[int] = None,
+    limit: int = 20,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """按学生已做题（排除 AC）、难度区间与题目标签推荐题目。"""
+    return await bank_service.recommend_problems(
+        session,
+        luogu_uid=uid,
+        tag_ids=tag_ids,
+        min_difficulty=min_difficulty,
+        max_difficulty=max_difficulty,
+        limit=limit,
+    )

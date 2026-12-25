@@ -1,4 +1,4 @@
-// 团队管理内容（v0.17.1）：管理员归属的拓展题库（三步向导）与教学资源
+// 团队管理内容（v0.18.0）：拓展题库（三步向导）、教学资源与洛谷题库算法分类
 // 依赖 app.js 提供的 $ / $$ / api / apiForm / esc / toast / _teamsCache
 
 let _tcTab = "basic";
@@ -7,6 +7,13 @@ let _tcProblems = [];
 let _tcCourses = [];
 let _tcStandalone = [];
 let _tcModalSubmit = null;
+
+// 洛谷题库算法分类状态
+let _bankOverview = null;
+let _bankGroup = "algorithm";
+let _bankTagId = null;
+let _bankOpenRoots = new Set([-2]);
+let _bankStudents = [];
 
 // 三步建题向导状态
 let _tcWizId = null;
@@ -52,6 +59,7 @@ async function tcLoadActive() {
     return;
   }
   if (_tcTab === "resources") return _tcSub === "courses" ? tcLoadCourses() : tcLoadStandalone();
+  if (_tcTab === "bank") return tcBankLoadOverview();
   return Promise.resolve();
 }
 
@@ -596,6 +604,214 @@ async function tcDeleteStandalone(rid, title) {
   if (data.ok) await tcLoadStandalone();
 }
 
+// ================= 洛谷题库算法分类（B 类「入门与面试」） =================
+
+function tcBankCatName() {
+  if (!_bankTagId) return "全部题目";
+  const tree = _bankOverview?.algorithm_tree || [];
+  for (const r of tree) {
+    if (r.id === _bankTagId) return r.name;
+    const ch = (r.children || []).find(c => c.id === _bankTagId);
+    if (ch) return ch.name;
+  }
+  for (const g of (_bankOverview?.tag_groups || [])) {
+    const t = (g.tags || []).find(x => x.id === _bankTagId);
+    if (t) return t.name;
+  }
+  return "标签 #" + _bankTagId;
+}
+
+async function tcBankLoadOverview() {
+  const data = await api("/team-content/luogu-bank/overview");
+  if (!data.ok) {
+    $("#bankMeta").textContent = data.message || "题库分类加载失败";
+    return;
+  }
+  _bankOverview = data;
+  $("#bankSummary").textContent = `共 ${data.total} 道`;
+  const meta = data.meta || {};
+  $("#bankMeta").textContent = meta.last_sync_at
+    ? `数据源：洛谷「入门与面试」B 类题库 · 最近同步 ${String(meta.last_sync_at).replace("T", " ")}（${meta.last_sync_count || data.total} 题 / ${meta.tag_count || 0} 个官方标签）`
+    : "尚未同步洛谷题库，点「同步洛谷题库」拉取全部题目与官方标签。";
+
+  const dist = data.difficulty_distribution || {};
+  $("#bankStats").innerHTML = (data.difficulties || []).map(d =>
+    `<span class="bank-stat" title="${esc(d.name)}"><i style="background:${esc(d.color)}"></i>${esc(d.name)} <b>${dist[d.id] || 0}</b></span>`
+  ).join("");
+
+  const sel = $("#bankDifficulty");
+  const old = sel.value;
+  sel.innerHTML = `<option value="">全部难度</option>` + (data.difficulties || []).map(d =>
+    `<option value="${d.id}">${esc(d.name)}（${dist[d.id] || 0}）</option>`
+  ).join("");
+  sel.value = old;
+
+  tcBankRenderCats();
+  await tcBankLoadProblems(1);
+  tcBankLoadStudents();
+}
+
+function tcBankRenderCats() {
+  const box = $("#bankCatList");
+  let html = `<button class="bank-cat-all ${_bankTagId === null ? "active" : ""}" data-bank-tag="">📚 全部题目 <span>${_bankOverview?.total || 0}</span></button>`;
+  if (_bankGroup === "algorithm") {
+    for (const r of (_bankOverview?.algorithm_tree || [])) {
+      const open = _bankOpenRoots.has(r.id);
+      const active = _bankTagId === r.id;
+      html += `<div class="bank-cat-group">
+        <div class="bank-cat-row ${active ? "active" : ""}">
+          <button class="bank-caret" type="button" data-bank-expand="${r.id}" title="展开/收起">${open ? "▾" : "▸"}</button>
+          <button class="bank-cat-btn" type="button" data-bank-tag="${r.id}">${esc(r.name)}</button>
+          <span class="bank-cat-count">${r.subtree_count ?? r.count}</span>
+        </div>`;
+      if (open) {
+        for (const c of (r.children || [])) {
+          html += `<div class="bank-cat-row child ${_bankTagId === c.id ? "active" : ""}">
+            <span class="bank-caret blank"></span>
+            <button class="bank-cat-btn" type="button" data-bank-tag="${c.id}">${esc(c.name)}</button>
+            <span class="bank-cat-count">${c.count}</span>
+          </div>`;
+        }
+      }
+      html += `</div>`;
+    }
+  } else {
+    const grp = (_bankOverview?.tag_groups || []).find(g => String(g.type) === String(_bankGroup));
+    html += `<div class="bank-hint">洛谷官方${esc(grp?.name || "标签")}（按题数排序）</div>`;
+    for (const t of (grp?.tags || [])) {
+      html += `<div class="bank-cat-row ${_bankTagId === t.id ? "active" : ""}">
+        <span class="bank-caret blank"></span>
+        <button class="bank-cat-btn" type="button" data-bank-tag="${t.id}">${esc(t.name)}</button>
+        <span class="bank-cat-count">${t.count}</span>
+      </div>`;
+    }
+  }
+  box.innerHTML = html;
+  box.querySelectorAll("[data-bank-tag]").forEach(b => b.addEventListener("click", () => {
+    _bankTagId = b.dataset.bankTag ? Number(b.dataset.bankTag) : null;
+    tcBankRenderCats();
+    tcBankLoadProblems(1);
+  }));
+  box.querySelectorAll("[data-bank-expand]").forEach(b => b.addEventListener("click", () => {
+    const rid = Number(b.dataset.bankExpand);
+    if (_bankOpenRoots.has(rid)) _bankOpenRoots.delete(rid);
+    else _bankOpenRoots.add(rid);
+    tcBankRenderCats();
+  }));
+}
+
+function tcBankFilters() {
+  return {
+    tag_id: _bankTagId,
+    difficulty: $("#bankDifficulty").value,
+    keyword: $("#bankKeyword").value.trim(),
+    sort: $("#bankSort").value,
+  };
+}
+
+async function tcBankLoadProblems(page = 1) {
+  const f = tcBankFilters();
+  const qs = new URLSearchParams({ page: String(page), per_page: "30", sort: f.sort });
+  if (f.tag_id) qs.set("tag_id", String(f.tag_id));
+  if (f.difficulty) qs.set("difficulty", f.difficulty);
+  if (f.keyword) qs.set("keyword", f.keyword);
+  const data = await api("/team-content/luogu-bank/problems?" + qs.toString());
+  if (!data.ok) {
+    $("#bankProblemList").innerHTML = `<div class="hint" style="padding:16px">${esc(data.message || "加载失败")}</div>`;
+    return;
+  }
+  $("#bankListHead").innerHTML = `<b>${esc(tcBankCatName())}</b> <span class="hint-inline">共 ${data.total} 道题 · 第 ${data.page}/${data.total_pages} 页</span>`;
+  const box = $("#bankProblemList");
+  if (!data.items.length) {
+    box.innerHTML = `<div class="hint" style="padding:18px;text-align:center">该分类下没有符合条件的题目</div>`;
+  } else {
+    box.innerHTML = data.items.map(p => {
+      const chips = (p.tags || []).slice(0, 8).map(t =>
+        `<button type="button" class="bank-chip ${t.type === 2 ? "alg" : ""}" data-bank-pick="${t.id}" title="点击按此标签筛选">${esc(t.name)}</button>`
+      ).join("");
+      return `<div class="bank-problem-row">
+        <a class="bank-pid" href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.pid)}</a>
+        <span class="bank-title">${esc(p.title)}</span>
+        <span class="bank-diff" style="background:${esc(p.difficulty_color)}">${esc(p.difficulty_name)}</span>
+        <span class="bank-rate" title="提交 ${p.total_submit} / 通过 ${p.total_accepted}">AC ${p.ac_rate}%</span>
+        <span class="bank-tags">${chips}</span>
+      </div>`;
+    }).join("");
+    box.querySelectorAll("[data-bank-pick]").forEach(b => b.addEventListener("click", () => {
+      _bankTagId = Number(b.dataset.bankPick);
+      _bankGroup = "algorithm";
+      $$("#bankSideTabs [data-bankgrp]").forEach(x => x.classList.toggle("active", x.dataset.bankgrp === "algorithm"));
+      tcBankRenderCats();
+      tcBankLoadProblems(1);
+    }));
+  }
+  const pager = $("#bankPager");
+  if (data.total_pages <= 1) {
+    pager.innerHTML = "";
+  } else {
+    const go = p => tcBankLoadProblems(p);
+    pager.innerHTML = `<button class="mini" data-bp="1" ${data.page === 1 ? "disabled" : ""}>首页</button>
+      <button class="mini" data-bp="${data.page - 1}" ${data.page === 1 ? "disabled" : ""}>上一页</button>
+      <span class="hint-inline">第 ${data.page} / ${data.total_pages} 页</span>
+      <button class="mini" data-bp="${data.page + 1}" ${data.page === data.total_pages ? "disabled" : ""}>下一页</button>
+      <button class="mini" data-bp="${data.total_pages}" ${data.page === data.total_pages ? "disabled" : ""}>末页</button>`;
+    pager.querySelectorAll("button[data-bp]").forEach(b => b.addEventListener("click", () => go(Number(b.dataset.bp))));
+  }
+}
+
+async function tcBankLoadStudents() {
+  const list = await api("/students/all");
+  _bankStudents = Array.isArray(list) ? list : [];
+  const sel = $("#bankRecStudent");
+  const old = sel.value;
+  sel.innerHTML = `<option value="">选择学生（按洛谷 uid）</option>` + _bankStudents.map(s =>
+    `<option value="${s.luogu_uid}">${esc(s.name || s.luogu_name)}（${esc(s.luogu_name)} · ${esc(s.class_name || "")}）</option>`
+  ).join("");
+  sel.value = old;
+}
+
+async function tcBankSync() {
+  const btn = $("#bankSyncBtn");
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "⏳ 同步中…";
+  try {
+    const data = await api("/team-content/luogu-bank/sync", { method: "POST" });
+    toast(data.ok ? `已同步 ${data.total} 道题目、${data.tag_count} 个官方标签` : (data.message || "同步失败"));
+    if (data.ok) await tcBankLoadOverview();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+async function tcBankRecommend() {
+  const qs = new URLSearchParams({ limit: "20" });
+  const uid = $("#bankRecStudent").value;
+  if (uid) qs.set("uid", uid);
+  if (_bankTagId) qs.set("tag_ids", String(_bankTagId));
+  const min = $("#bankRecMin").value, max = $("#bankRecMax").value;
+  if (min !== "") qs.set("min_difficulty", min);
+  if (max !== "") qs.set("max_difficulty", max);
+  const data = await api("/team-content/luogu-bank/recommend?" + qs.toString());
+  const box = $("#bankRecResult");
+  box.classList.remove("hidden");
+  if (!data.ok || !data.items.length) {
+    box.innerHTML = `<div class="hint">${esc(data.message || "暂无符合条件的推荐题目")}<button type="button" class="mini" id="bankRecClose">收起</button></div>`;
+  } else {
+    box.innerHTML = `<div class="bank-rec-head">🎯 推荐题目（${data.items.length} 道${uid ? ` · 已排除做过的 ${data.solved_excluded} 道题` : ""} · 标签：${esc(tcBankCatName())}）
+        <button type="button" class="mini" id="bankRecClose">收起</button></div>
+      <div class="bank-rec-list">` + data.items.map(p =>
+        `<div class="bank-rec-row"><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.pid)}</a>
+          <span>${esc(p.title)}</span>
+          <span class="bank-diff" style="background:${esc(p.difficulty_color)}">${esc(p.difficulty_name)}</span>
+          <span class="hint-inline">${esc(p.reason)}</span></div>`
+      ).join("") + `</div>`;
+  }
+  const close = $("#bankRecClose");
+  if (close) close.addEventListener("click", () => box.classList.add("hidden"));
+}
+
 // ================= 事件绑定 =================
 
 function tcBind(id, evt, fn) {
@@ -626,6 +842,26 @@ function bindTeamContent() {
   tcBind("refreshCourses", "click", tcLoadCourses);
   tcBind("openStandaloneForm", "click", () => tcOpenStandaloneForm());
   tcBind("refreshStandalone", "click", tcLoadStandalone);
+
+  $$("#bankSideTabs [data-bankgrp]").forEach(b => b.addEventListener("click", () => {
+    _bankGroup = b.dataset.bankgrp;
+    _bankTagId = null;
+    $$("#bankSideTabs [data-bankgrp]").forEach(x => x.classList.toggle("active", x === b));
+    tcBankRenderCats();
+    tcBankLoadProblems(1);
+  }));
+  tcBind("bankSyncBtn", "click", tcBankSync);
+  tcBind("bankRefreshBtn", "click", tcBankLoadOverview);
+  tcBind("bankSearchBtn", "click", () => tcBankLoadProblems(1));
+  tcBind("bankResetBtn", "click", () => {
+    _bankTagId = null;
+    $("#bankKeyword").value = "";
+    $("#bankDifficulty").value = "";
+    $("#bankSort").value = "pid";
+    tcBankRenderCats();
+    tcBankLoadProblems(1);
+  });
+  tcBind("bankRecBtn", "click", tcBankRecommend);
 
   tcBind("tcModalClose", "click", tcCloseModal);
   tcBind("tcModalCancel", "click", tcCloseModal);

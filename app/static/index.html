@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=68" />
+  <link rel="stylesheet" href="/assets/styles.css?v=69" />
 </head>
 <body>
   <header class="topbar">
@@ -53,6 +53,7 @@
         <button class="tab active" data-tctab="basic">🏛️ 基础团队</button>
         <button class="tab" data-tctab="problems">📚 拓展题库管理</button>
         <button class="tab" data-tctab="resources">🎬 教学资源管理</button>
+        <button class="tab" data-tctab="bank">🧭 洛谷题库算法分类</button>
       </div>
 
       <!-- 基础团队 -->
@@ -239,6 +240,56 @@
             <div id="standaloneList" class="tc-list"></div>
           </section>
         </div>
+      </div>
+
+      <!-- 洛谷题库算法分类（入门与面试 B 类） -->
+      <div class="tc-pane hidden" id="tcPaneBank">
+        <div class="tc-owner-note">📌 本页解析洛谷「入门与面试」题库（B 类）全部题目，按洛谷官方添加的标签归类并本地缓存；点左侧分类树或标签页选题，也可按学生已做题与难度/标签推荐题目。</div>
+        <section class="panel">
+          <h2>🧭 洛谷题库算法分类 <span class="hint-inline" id="bankSummary"></span>
+            <button class="mini primary" id="bankSyncBtn">🔄 同步洛谷题库</button>
+            <button class="mini" id="bankRefreshBtn">刷新</button></h2>
+          <div class="hint" id="bankMeta">正在读取题库分类…</div>
+          <div class="bank-stats" id="bankStats"></div>
+          <div class="bank-layout">
+            <aside class="bank-sidebar">
+              <div class="bank-side-tabs" id="bankSideTabs">
+                <button class="mini active" data-bankgrp="algorithm">算法分类</button>
+                <button class="mini" data-bankgrp="3">来源</button>
+                <button class="mini" data-bankgrp="5">特殊题目</button>
+                <button class="mini" data-bankgrp="4">年份</button>
+                <button class="mini" data-bankgrp="1">区域</button>
+              </div>
+              <div class="bank-cat-list" id="bankCatList"></div>
+            </aside>
+            <div class="bank-main">
+              <div class="bank-filters">
+                <input id="bankKeyword" placeholder="搜索题号 / 标题，如 B2004、回文" />
+                <select id="bankDifficulty"><option value="">全部难度</option></select>
+                <select id="bankSort">
+                  <option value="pid">按题号</option>
+                  <option value="difficulty">按难度</option>
+                  <option value="ac_rate">按通过率</option>
+                  <option value="submit">按提交数</option>
+                </select>
+                <button class="mini primary" id="bankSearchBtn">筛选</button>
+                <button class="mini" id="bankResetBtn">重置</button>
+              </div>
+              <div class="bank-recommend-bar">
+                <b>🎯 按学生推荐</b>
+                <select id="bankRecStudent"><option value="">选择学生（按洛谷 uid）</option></select>
+                <input id="bankRecMin" type="number" min="0" max="8" placeholder="最低难度" />
+                <input id="bankRecMax" type="number" min="0" max="8" placeholder="最高难度" />
+                <button class="mini" id="bankRecBtn">推荐题目</button>
+                <span class="hint">依据难度区间与所选标签，自动排除该生已通过题目</span>
+              </div>
+              <div id="bankRecResult" class="bank-rec-result hidden"></div>
+              <div class="bank-list-head" id="bankListHead"></div>
+              <div id="bankProblemList" class="bank-list"></div>
+              <div id="bankPager" class="bank-pager"></div>
+            </div>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -739,7 +790,7 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=68"></script>
-  <script src="/assets/team_content.js?v=68"></script>
+  <script src="/assets/app.js?v=69"></script>
+  <script src="/assets/team_content.js?v=69"></script>
 </body>
 </html>
