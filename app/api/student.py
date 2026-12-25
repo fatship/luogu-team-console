@@ -209,6 +209,50 @@ def _needs_setup(account: StudentAccount) -> bool:
     return account.must_change_password or not account.profile_completed
 
 
+# ---------- 学生展示照片 ----------
+PHOTO_DIR = Path(__file__).resolve().parent.parent / "static" / "uploads" / "photos"
+PHOTO_URL_PREFIX = "/assets/"
+PHOTO_REL_PREFIX = "uploads/photos/"
+_ALLOWED_PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+_MAX_PHOTO_BYTES = 5 * 1024 * 1024
+
+
+def _photo_url(relative: str) -> str:
+    """把库内相对路径转成静态访问 URL，非法路径直接忽略。"""
+    if relative and relative.startswith(PHOTO_REL_PREFIX):
+        return PHOTO_URL_PREFIX + relative
+    return ""
+
+
+def _remove_photo(relative: str) -> None:
+    if not relative or not relative.startswith(PHOTO_REL_PREFIX):
+        return
+    name = Path(relative).name
+    if not name or Path(relative).parent != Path(PHOTO_REL_PREFIX.rstrip("/")):
+        return
+    try:
+        (PHOTO_DIR / name).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+async def _save_photo(upload: UploadFile) -> str:
+    if not upload.filename:
+        raise HTTPException(status_code=400, detail="请选择照片文件")
+    ext = Path(upload.filename).suffix.lower()
+    if ext not in _ALLOWED_PHOTO_EXT:
+        raise HTTPException(status_code=400, detail="照片仅支持 jpg / png / webp / gif")
+    data = await upload.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="照片文件为空")
+    if len(data) > _MAX_PHOTO_BYTES:
+        raise HTTPException(status_code=400, detail="照片不能超过 5MB")
+    PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}{ext}"
+    (PHOTO_DIR / name).write_bytes(data)
+    return f"{PHOTO_REL_PREFIX}{name}"
+
+
 def _check_attempts(key: str) -> None:
     now = time.time()
     recent = [t for t in _FAILED[key] if now - t < _WINDOW]
@@ -290,6 +334,7 @@ async def student_me(
             "class_name": student.class_name,
             "luogu_name": student.luogu_name,
             "notes": student.notes,
+            "photo": _photo_url(student.photo),
         },
     }
 
@@ -378,6 +423,7 @@ async def student_profile(
             "class_name": student.class_name,
             "luogu_name": student.luogu_name,
             "notes": student.notes,
+            "photo": _photo_url(student.photo),
         },
         "profile": profile,
         "counts": counts,
@@ -412,6 +458,51 @@ async def update_student_profile(
         s.manual_edited = True
     await session.commit()
     return {"ok": True, "message": "个人信息已更新"}
+
+
+@router.post("/photo")
+async def upload_student_photo(
+    photo: UploadFile = File(...),
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """上传学生展示照片，按洛谷 uid 同步到该生所有团队档案。"""
+    student = await _student_of(session, account)
+    uid = await _uid_of(session, account)
+    students = (
+        (await session.scalars(select(Student).where(Student.luogu_uid == uid))).all()
+        if uid else [student]
+    )
+    old_photos = {s.photo for s in students if s.photo}
+    relative = await _save_photo(photo)
+    for s in students:
+        s.photo = relative
+    await session.commit()
+    for old in old_photos:
+        if old != relative:
+            _remove_photo(old)
+    return {"ok": True, "message": "展示照片已更新", "photo": _photo_url(relative)}
+
+
+@router.delete("/photo")
+async def delete_student_photo(
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """移除学生展示照片。"""
+    student = await _student_of(session, account)
+    uid = await _uid_of(session, account)
+    students = (
+        (await session.scalars(select(Student).where(Student.luogu_uid == uid))).all()
+        if uid else [student]
+    )
+    old_photos = {s.photo for s in students if s.photo}
+    for s in students:
+        s.photo = ""
+    await session.commit()
+    for old in old_photos:
+        _remove_photo(old)
+    return {"ok": True, "message": "展示照片已移除", "photo": ""}
 
 
 @router.post("/change-password")

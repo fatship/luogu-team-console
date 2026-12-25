@@ -103,6 +103,8 @@ class Student(Base):
         String(100), default=UNKNOWN_CLASS, index=True
     )  # 班级（不含年级）
     notes: Mapped[str] = mapped_column(Text, default="")  # 教练补充备注
+    # 学生展示照片相对路径 uploads/photos/<name>，静态目录挂在 /assets。
+    photo: Mapped[str] = mapped_column(String(300), default="")
     manual_edited: Mapped[bool] = mapped_column(Boolean, default=False)
     # 退队标记：与 Member.left_team 同步维护，便于按学生档案直接过滤。
     left_team: Mapped[bool] = mapped_column(Boolean, default=False, index=True)

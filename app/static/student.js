@@ -128,15 +128,83 @@ function setSelectValue(select, value) {
   select.value = value;
 }
 
+function renderStudentPhoto(photo) {
+  const url = photo || "";
+  const preview = $("#infoPhotoPreview");
+  const avatar = $("#studentAvatar");
+  if (preview) {
+    preview.innerHTML = url
+      ? `<img src="${esc(url)}" alt="学生展示照片" />`
+      : "📷";
+    preview.classList.toggle("has-photo", !!url);
+  }
+  if (avatar) {
+    avatar.innerHTML = url
+      ? `<img src="${esc(url)}" alt="学生展示照片" />`
+      : "🎓";
+    avatar.classList.toggle("has-photo", !!url);
+  }
+  const removeBtn = $("#infoPhotoRemove");
+  if (removeBtn) removeBtn.classList.toggle("hidden", !url);
+}
+
 function fillInfo() {
   const s = ME.student;
   $("#infoName").value = s.name || "";
   $("#infoGrade").value = s.grade || "待确定";
   setSelectValue($("#infoClass"), s.class_name || "待确定");
   $("#infoNotes").value = s.notes || "";
+  renderStudentPhoto(s.photo);
 }
 
 function bindInfo() {
+  const photoErr = $("#infoPhotoError");
+  const showPhotoErr = (msg) => {
+    if (!photoErr) return;
+    if (!msg) { photoErr.classList.add("hidden"); return; }
+    photoErr.textContent = msg;
+    photoErr.classList.remove("hidden");
+  };
+
+  $("#infoPhotoBtn").addEventListener("click", async () => {
+    const file = $("#infoPhoto").files[0];
+    if (!file) { showPhotoErr("请先选择照片文件"); return; }
+    if (file.size > 5 * 1024 * 1024) { showPhotoErr("照片不能超过 5MB"); return; }
+    showPhotoErr("");
+    const form = new FormData();
+    form.append("photo", file);
+    const btn = $("#infoPhotoBtn");
+    btn.disabled = true;
+    let data;
+    try {
+      data = await api("/api/student/photo", { method: "POST", body: form });
+    } finally {
+      btn.disabled = false;
+    }
+    if (data.ok) {
+      ME.student.photo = data.photo || "";
+      renderStudentPhoto(ME.student.photo);
+      $("#infoPhoto").value = "";
+      toast(data.message || "照片已更新");
+    } else {
+      showPhotoErr(data.detail || data.message || "上传失败");
+    }
+  });
+
+  $("#infoPhotoRemove").addEventListener("click", async () => {
+    if (!confirm("确认移除展示照片？")) return;
+    const data = await api("/api/student/photo", { method: "DELETE" });
+    if (data.ok) {
+      ME.student.photo = "";
+      renderStudentPhoto("");
+      $("#infoPhoto").value = "";
+      showPhotoErr("");
+      toast(data.message || "照片已移除");
+    } else {
+      showPhotoErr(data.detail || data.message || "移除失败");
+    }
+  });
+
   $("#infoForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const err = $("#infoError");

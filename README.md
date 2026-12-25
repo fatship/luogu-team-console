@@ -93,6 +93,11 @@
 - **修复教师端查看证书 404**：库内 `certificate` 存相对路径 `uploads/certificates/<name>`，静态目录挂载在 `/assets`，此前重复拼接前缀导致 `/assets/uploads/certificates/uploads/certificates/...` 报 `Not Found`；学生端与教师端现统一拼接 `/assets/`。
 - **新增 GESP 活动**：`GESP（CCF 编程能力等级认证）` 一级至八级，按一级最低、八级最高依次赋予 铁★ / 铁★★ / 铁★★★ / 铜★ / 铜★★ / 铜★★★ / 银★ / 银★★；八级等值 CSP-S 二级（银牌★★），七级介于 CSP-S 三级与二级之间，六级接近 CSP-J 一级。现有 CSP 评级保持不变。
 
+### 🖼️ 学生展示照片（v0.16.3）
+- 学生中心「信息维护」新增展示照片上传：圆形预览、选择图片后点「上传照片」，可随时「移除照片」；支持 jpg / png / webp / gif，≤5MB，存于 `app/static/uploads/photos/`，通过 `/assets/uploads/photos/` 访问（该目录已加入 `.gitignore`）。
+- 上传后学生中心顶栏显示圆形头像，未上传时显示默认标识。
+- 照片按洛谷 uid 归属，上传/移除会同步更新该生在所有团队的学生档案；接口为 `POST /api/student/photo`、`DELETE /api/student/photo`，`/api/student/me` 与 `/api/student/profile` 返回 `student.photo`，迁移版本 v0.16.3。
+
 ### 👨‍👩‍👧 家长账号与家长中心（v0.13.0）
 - **学生开户**：学生登录后在「信息维护 → 家长账号」里开通家长账号，每个学生**最多 2 个**。填写家长账号（2~30 位、不含空格）、称呼与关系、初始密码（至少 6 位）；家长忘记密码时由学生重置，也可以撤销账号。
 - **家长登录**：登录页 `/login` 有「学生家长登录」「管理员登录」两个并立选项；「学生家长登录」下是学生/家长共用表单，填好账号密码后点横向并排的「进入学生中心」或「进入家长中心」；`/parent/login` 直达同一页面，管理员为 `/admin/login`。家长会话用独立 Cookie `parent_session`，与管理员、学生会话互不通用。

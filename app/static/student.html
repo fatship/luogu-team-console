@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=59" />
+  <link rel="stylesheet" href="/assets/styles.css?v=60" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -13,6 +13,7 @@
       <span class="honor-medal" id="honorMedal">🏅</span>
       <span class="honor-text"><b id="honorCount">0</b> 枚奖牌</span>
     </button>
+    <span class="student-avatar" id="studentAvatar" title="学生展示照片"></span>
     <div class="team" id="studentName">加载中…</div>
     <div class="status" id="studentMeta"></div>
     <div class="admin-area">
@@ -73,6 +74,19 @@
       <section class="panel">
         <h2>个人信息维护</h2>
         <div class="hint">班级从下拉列表选择（1–20班 / 英才1–2班 / 创新1–2班）；修改后管理员端同步的备注不会覆盖你的手动设置。</div>
+        <div class="student-photo-box">
+          <div class="student-photo-preview" id="infoPhotoPreview">📷</div>
+          <div class="student-photo-controls">
+            <div class="student-photo-title">学生展示照片</div>
+            <div class="hint">上传后显示于学生中心顶栏，建议方形清晰证件照或生活照；支持 jpg / png / webp / gif，不超过 5MB。</div>
+            <div class="student-photo-actions">
+              <input id="infoPhoto" type="file" accept="image/jpeg,image/png,image/webp,image/gif" />
+              <button class="mini primary" id="infoPhotoBtn" type="button">上传照片</button>
+              <button class="mini danger" id="infoPhotoRemove" type="button">移除照片</button>
+            </div>
+            <div id="infoPhotoError" class="login-error hidden"></div>
+          </div>
+        </div>
         <form id="infoForm" class="student-form">
           <label>姓名</label>
           <input id="infoName" placeholder="真实姓名" />
@@ -326,6 +340,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=59"></script>
+  <script src="/assets/student.js?v=60"></script>
 </body>
 </html>
