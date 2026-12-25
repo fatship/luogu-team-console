@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=62" />
+  <link rel="stylesheet" href="/assets/styles.css?v=63" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -289,10 +289,7 @@
               <div class="hint">证书、组内比赛名次、洛谷官方公开赛成绩统一折算</div>
             </div>
             <div class="sync-month-btns">
-              <button class="mini primary" id="syncLuoguMonth" type="button" data-scope="month">同步本月</button>
-              <button class="mini primary" id="syncLuogu3Months" type="button" data-scope="quarter">同步三月内</button>
-              <button class="mini primary" id="syncLuoguYear" type="button" data-scope="year">同步本年度</button>
-              <button class="mini primary" id="syncLuogu3Years" type="button" data-scope="3years">同步三年内</button>
+              <button class="mini primary" id="syncLuoguIncremental" type="button">🔄 更新同步公开赛</button>
             </div>
           </div>
           <div class="score-breakdown" id="contentScoreBreakdown"></div>
@@ -345,6 +342,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=62"></script>
+  <script src="/assets/student.js?v=63"></script>
 </body>
 </html>

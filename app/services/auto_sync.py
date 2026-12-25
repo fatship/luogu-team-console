@@ -4,7 +4,8 @@
 - 每个管理员独立一份 AutoSyncConfig，默认开启，时间窗 01:00~01:10；
 - 每天 calculation 一次当日随机执行时刻并落库，界面可查看；
 - 自动任务只执行增量操作：成员名册 upsert、按 record_id 增量拉取提交、
-  本地成绩快照；不做全量历史回拉、不重算公开赛榜单；
+  本地成绩快照、团队比赛增量同步、洛谷公开赛增量同步（仅近 30 天已结束比赛，
+  已有名次自动跳过）；不做全量历史回拉、不重算已完成榜单；
 - 后台主线程每 30 秒检查一次，错过窗口超过 15 分钟不补跑
   （避免服务在白天重启时立刻触发一次凌晨任务）。
 """
@@ -21,8 +22,9 @@ from typing import Optional
 from sqlalchemy import select
 
 from ..db import async_session
-from ..models import ROLE_TEACHER, Admin, AutoSyncConfig, Member, Team, utcnow
+from ..models import ROLE_TEACHER, Admin, AutoSyncConfig, Member, Student, Team, utcnow
 from ..services import activity as activity_service
+from ..services import luogu_contests as luogu_contest_service
 from ..services import sync as sync_service
 from ..services.clock import CHINA_TZ, to_china
 from ..services import luogu_credentials as credential_service
@@ -189,9 +191,46 @@ async def run_incremental_sync(admin_id: int) -> dict:
             for team in teams:
                 await sync_service.take_snapshots(session, team)
 
+            extras: list[str] = []
+            # 4) 团队比赛增量同步（列表 upsert + 新增/未同步的已结束比赛排行榜）
+            try:
+                tc_synced = tc_skipped = 0
+                for team in teams:
+                    tc = await sync_service.sync_team_contests_incremental(
+                        client, session, team
+                    )
+                    tc_synced += tc["synced"]
+                    tc_skipped += tc["skipped"]
+                extras.append(f"团队比赛新同步 {tc_synced} 场（跳过 {tc_skipped} 场）")
+            except Exception as tc_exc:  # noqa: BLE001
+                logger.warning("自动团队比赛同步失败 admin=%s: %s", admin_id, tc_exc)
+                extras.append(f"团队比赛同步失败：{str(tc_exc)[:60]}")
+
+            # 5) 洛谷公开赛增量同步（按 uid 去重，近 30 天已结束 Rated 赛）
+            try:
+                pub_students = []
+                seen_uids: set[int] = set()
+                for m in members:
+                    uid = int(m.luogu_uid or 0)
+                    if uid and uid not in seen_uids:
+                        seen_uids.add(uid)
+                        s = await session.get(Student, m.student_id)
+                        if s is not None:
+                            pub_students.append(s)
+                pub = await luogu_contest_service.sync_students_luogu_contests(
+                    client, session, pub_students, scope="incremental"
+                )
+                extras.append(
+                    f"公开赛新增 {pub.get('created', 0)} 条、更新 {pub.get('updated', 0)} 条"
+                )
+            except Exception as pub_exc:  # noqa: BLE001
+                logger.warning("自动公开赛同步失败 admin=%s: %s", admin_id, pub_exc)
+                extras.append(f"公开赛同步失败：{str(pub_exc)[:60]}")
+
             message = (
                 f"增量检查 {fetched} 条提交、新增 {added} 条；"
-                f"覆盖 {len(teams)} 个团队 / {len(by_uid)} 位学生"
+                f"覆盖 {len(teams)} 个团队 / {len(by_uid)} 位学生；"
+                + "；".join(extras)
             )
             cfg.last_status = "ok"
             cfg.last_message = message

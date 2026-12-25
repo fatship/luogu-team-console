@@ -559,6 +559,13 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
             ),
         ),
     ),
+    (
+        "v0.16.6",
+        lambda c: _ensure_column(
+            c, "contests", "scoreboard_synced_at",
+            "ALTER TABLE contests ADD COLUMN scoreboard_synced_at DATETIME",
+        ),
+    ),
 ]
 
 

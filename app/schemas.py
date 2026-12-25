@@ -260,6 +260,7 @@ class UpdateGroupIn(BaseModel):
 class ContestSyncIn(BaseModel):
     """同步指定团队的比赛列表与排行榜。contest_ids 为空则同步该团队全部比赛。"""
     contest_ids: list[int] = []
+    force: bool = False  # True 时强制重拉全部已结束比赛排行榜
 
 
 # ===== 年级升级 =====

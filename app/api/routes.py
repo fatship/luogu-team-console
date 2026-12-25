@@ -768,14 +768,15 @@ async def sync_luogu_contests(
 ) -> MessageOut:
     """批量同步当前团队学生的洛谷公开赛成绩（后台按比赛驱动）。
 
-    scope=month/quarter/year/3years；兼容 months=1/3/12/36，0 表示不限。
+    默认 scope=incremental（近 30 天增量，已有名次自动跳过）；
+    也保留 month/quarter/year/3years 与 months=1/3/12/36 供历史回补。
     """
     admin_id = _admin_id()
     status = _sync_status_for(admin_id)
     if status.get("running"):
         return MessageOut(ok=False, message="已有同步任务在运行")
     months = max(0, min(36, months))
-    scope = scope if scope in luogu_contest_service.SCOPE_LABEL else ""
+    scope = scope if scope in luogu_contest_service.SCOPE_LABEL else "incremental"
     team = await _get_team(session)
     background_tasks.add_task(_run_luogu_sync, team.id, months, scope, admin_id)
     return MessageOut(ok=True, message="已启动后台同步，可在状态接口查看进度")
@@ -1936,29 +1937,18 @@ async def sync_contests(
                 message=f"已同步 {len(ids)} 场比赛排行榜，共 {total_parts} 条参赛记录",
                 data={"contests": len(ids), "participants": total_parts},
             )
-        # 全量：先拉列表，再逐场拉排行榜
-        n_contests = await sync.sync_team_contest_list(client, session, team)
-        contest_rows = (
-            await session.scalars(select(Contest).where(Contest.team_id == team.id))
-        ).all()
-        total_parts = 0
-        failed = 0
-        for c in contest_rows:
-            try:
-                res = await sync.sync_contest_scoreboard(
-                    client, session, team, c.luogu_contest_id
-                )
-                total_parts += res["participants"]
-            except Exception:  # noqa: BLE001 单场失败不影响其他
-                failed += 1
-        msg = f"团队 {team.luogu_team_id}：{n_contests} 场比赛，同步 {total_parts} 条参赛记录"
-        if failed:
-            msg += f"，{failed} 场排行榜拉取失败"
-        return MessageOut(
-            ok=True,
-            message=msg,
-            data={"contests": n_contests, "participants": total_parts, "failed": failed},
+        # 默认增量：列表 upsert + 只拉取新增/未同步的已结束比赛排行榜
+        res = await sync.sync_team_contests_incremental(
+            client, session, team, force=bool(body.force) if body else False
         )
+        msg = (
+            f"团队 {team.luogu_team_id}：共 {res['contests']} 场比赛，"
+            f"新同步 {res['synced']} 场、{res['participants']} 条参赛记录，"
+            f"跳过 {res['skipped']} 场已同步/未结束比赛"
+        )
+        if res["failed"]:
+            msg += f"，{res['failed']} 场排行榜拉取失败"
+        return MessageOut(ok=True, message=msg, data=res)
     except (LuoguAuthError, Exception) as e:  # noqa: BLE001
         return MessageOut(ok=False, message=f"同步失败：{e}")
     finally:

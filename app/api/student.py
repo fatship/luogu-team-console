@@ -1028,7 +1028,8 @@ async def sync_luogu_contests(
 ):
     """刷新我的洛谷公开赛成绩（低频，10 分钟冷却）。
 
-    scope=month/quarter/year/3years；兼容 months=1/3/12/36，0 表示不限。
+    默认 scope=incremental（近 30 天增量，已有名次自动跳过）；
+    也保留 month/quarter/year/3years 与 months=1/3/12/36 供历史回补。
     """
     student = await _student_of(session, account)
     uid = await _uid_of(session, account)
@@ -1039,7 +1040,7 @@ async def sync_luogu_contests(
         raise HTTPException(status_code=429, detail=f"请 {wait} 秒后再刷新")
     _LAST_LUOGU_SYNC[uid] = now
     months = max(0, min(36, months))
-    scope = scope if scope in luogu_contest_service.SCOPE_LABEL else ""
+    scope = scope if scope in luogu_contest_service.SCOPE_LABEL else "incremental"
     client = await credential_service.client_for_student(session, uid)
     try:
         result = await luogu_contest_service.sync_student_luogu_contests(

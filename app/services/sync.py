@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import LUOGU_TEAM_ID, SYNC_RECORD_PAGE_LIMIT
 from ..luogu.client import LuoguClient
+from .clock import to_utc_naive
 from ..models import (
     Assignment,
     AssignmentProblem,
@@ -741,5 +742,58 @@ async def sync_contest_scoreboard(
         existing.participant_count = participant_count
         existing.synced_at = datetime.now(timezone.utc)
 
+    contest.scoreboard_synced_at = datetime.now(timezone.utc).replace(tzinfo=None)
     await session.commit()
     return {"participants": len(all_result), "ranked": len(all_result)}
+
+
+async def sync_team_contests_incremental(
+    client: LuoguClient,
+    session: AsyncSession,
+    team: Team,
+    *,
+    force: bool = False,
+    min_interval_hours: int = 24,
+) -> dict:
+    """团队比赛增量同步：列表 upsert + 只拉取新增/过期未同步的已结束比赛排行榜。"""
+    n_contests = await sync_team_contest_list(client, session, team)
+    rows = (
+        await session.scalars(select(Contest).where(Contest.team_id == team.id))
+    ).all()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    floor = now - timedelta(days=30)
+    total_parts = synced = skipped = failed = 0
+    for c in rows:
+        end = to_utc_naive(c.end_time)
+        if end and end > now:
+            skipped += 1
+            continue
+        synced_at = to_utc_naive(c.scoreboard_synced_at)
+        start = to_utc_naive(c.start_time)
+        # 首次启用增量时，只补近 30 天比赛；更早的历史比赛按需 force=true 全量重拉
+        if not force and synced_at is None and (start is None or start < floor):
+            skipped += 1
+            continue
+        if (
+            not force
+            and synced_at
+            and (end is None or synced_at >= end)
+            and (now - synced_at).total_seconds() < min_interval_hours * 3600
+        ):
+            skipped += 1
+            continue
+        try:
+            res = await sync_contest_scoreboard(
+                client, session, team, c.luogu_contest_id
+            )
+            total_parts += res["participants"]
+            synced += 1
+        except Exception:  # noqa: BLE001 - 单场失败不影响其他
+            failed += 1
+    return {
+        "contests": n_contests,
+        "synced": synced,
+        "skipped": skipped,
+        "participants": total_parts,
+        "failed": failed,
+    }

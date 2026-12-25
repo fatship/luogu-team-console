@@ -2060,7 +2060,7 @@ async function loadAutoSync() {
   const last = data.last_run_at ? fmtTime(data.last_run_at) : "尚未执行";
   const status = data.last_status === "ok" ? "成功" : data.last_status === "error" ? "失败" : data.last_status === "skipped" ? "跳过" : "";
   $("#autoSyncDetail").innerHTML =
-    `仅执行增量任务：成员名册 upsert、按 record_id 增量拉取提交、本地成绩快照；不做全量历史回拉或公开赛榜单重算。` +
+    `仅执行增量任务：成员名册 upsert、按 record_id 增量拉取提交、本地成绩快照、团队比赛增量同步、公开赛增量同步（近 30 天已结束比赛，已有名次自动跳过）；不做全量历史回拉或已完成榜单重算。` +
     ` 上次执行：${esc(last)}${status ? `（${status}）` : ""}` +
     (data.last_message ? ` · ${esc(data.last_message)}` : "");
 }
@@ -2130,8 +2130,9 @@ function bindSync() {
     }
     else if (kind === "snapshots") data = await api("/sync/snapshots", { method: "POST" });
     else if (kind === "evaluate") data = await api("/monitor/evaluate", { method: "POST" });
+    else if (kind === "team-contests") data = await api("/sync/contests", { method: "POST" });
     else if (kind === "luogu-contests") {
-      const scope = btn.dataset.scope || "";
+      const scope = btn.dataset.scope || "incremental";
       const months = Number(btn.dataset.months || 0);
       data = await api(`/luogu-contests/sync?scope=${encodeURIComponent(scope)}&months=${months}`, { method: "POST" });
       if (data.ok) {

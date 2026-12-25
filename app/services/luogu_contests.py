@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 from sqlalchemy import select
@@ -70,6 +70,7 @@ def _has_valid_rank(award: Optional[LuoguContestAward]) -> bool:
 
 # 同步范围语义：month 本月 / quarter 三月内 / year 本年度 / 3years 三年内
 SCOPE_LABEL = {
+    "incremental": "增量",
     "month": "本月",
     "quarter": "三个月内",
     "year": "本年度",
@@ -116,9 +117,12 @@ def resolve_scope(
     - scope=year    本年度（当年 1 月 1 日起）
     - scope=3years  三年内（往前 35 个月的 1 日起）
     - 兼容旧 months：1/3/12/36 等，按最近 N 个自然月计算。
+    - scope=incremental 增量：近 30 天已结束比赛，配合「已有名次自动跳过」实现增量更新；
     - 均未指定则返回 (None, "全部")，表示不限。
     """
     now = datetime.now()
+    if scope == "incremental":
+        return now - timedelta(days=30), "增量（近30天）"
     if scope in SCOPE_LABEL:
         if scope == "year":
             return datetime(now.year, 1, 1), SCOPE_LABEL[scope]

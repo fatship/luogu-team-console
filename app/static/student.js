@@ -1716,10 +1716,7 @@ async function init() {
       }
     });
   };
-  bindLuoguSync("#syncLuoguMonth", "month");
-  bindLuoguSync("#syncLuogu3Months", "quarter");
-  bindLuoguSync("#syncLuoguYear", "year");
-  bindLuoguSync("#syncLuogu3Years", "3years");
+  bindLuoguSync("#syncLuoguIncremental", "incremental");
   await loadAwardOptions();
   resetAwardForm();
   loadAwards();
