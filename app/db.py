@@ -566,6 +566,10 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
             "ALTER TABLE contests ADD COLUMN scoreboard_synced_at DATETIME",
         ),
     ),
+    # v0.17.0：团队管理内容（local_problems / local_problem_teams /
+    # problem_test_data / teaching_courses / course_resources /
+    # standalone_resources）由 create_all 自动建表，均按 owner_admin_id 归属管理员。
+    ("v0.17.0", lambda c: None),
 ]
 
 

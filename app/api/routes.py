@@ -28,9 +28,11 @@ from ..models import (
     ContestParticipant,
     InterestGroup,
     InterestGroupMember,
+    LocalProblemTeam,
     Member,
     MonitorRule,
     Problem,
+    ScoreSnapshot,
     Student,
     StudentAccount,
     Submission,
@@ -1577,6 +1579,8 @@ async def remove_team(
     await session.execute(
         _delete(MonitorRule).where(MonitorRule.team_id == team.id)
     )
+    # v0.17.0：仅解除题库与团队的关联，管理员名下的题目与测试数据完整保留
+    await session.execute(_delete(LocalProblemTeam).where(LocalProblemTeam.team_id == team.id))
     await session.execute(_delete(Member).where(Member.team_id == team.id))
     await session.execute(_delete(Student).where(Student.team_id == team.id))
     await session.delete(team)

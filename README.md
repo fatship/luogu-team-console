@@ -111,6 +111,20 @@
 - 以上团队比赛与公开赛增量同步均纳入每日自动增量更新任务（按管理员凭证、名下团队执行，单项失败不影响其他项与整体结果）。
 - 同步移除「更新操作」页下方的「作业 / 训练」与「比赛」两个栏目框（v0.16.7）；「自建题目」「监控规则」移至「团队管理」页（v0.16.8），待后续加强功能；对应后端接口保留不变。
 
+### 📚 管理员归属的拓展题库与教学资源（v0.17.0）
+- **核心概念**：团队管理的所有内容（自建题目、测试数据、课程资源、独立文件资源）均以 `owner_admin_id` 绑定**管理员账号**，团队只是多对多关联或 `team_ids` 列表。移除团队时只解除关联，题目与教学资源完整保留，可随时重新关联到其他团队；不同管理员账号之间完全隔离。
+- **团队管理三分栏**：「🏛️ 基础团队」（团队卡片 / 添加团队 / 监控规则）、「📚 拓展题库管理」、「🎬 教学资源管理」（课程资源 / 独立文件资源）。
+- **拓展题库**：
+  - 模拟洛谷添加题目方式，字段含标题、难度、题目背景、题目描述、输入/输出格式、多组样例、提示、标签、时限、内存限制；题面、样例、标签均存本系统，便于移植。
+  - **Markdown 整题导入**：粘贴完整洛谷题面 Markdown（`# 标题`、`## 题目背景`、`## 题目描述`、`## 输入格式`、`## 输出格式`、`## 样例 #1`、`### 样例输入 #1`、`### 样例输出 #1`、`## 提示`），自动解析为结构化题目，默认先存本地并自动推送洛谷题库、回填 `luogu_pid`；推送失败时本地题目保留并记录 `push_error`，可重试。
+  - 支持勾选添加到对应团队的团队题库；题目测试数据（`.in` / `.out` 同名自动配对，单文件 ≤5MB）存于 `app/storage/testdata/<problem_id>/`，可按测试点下载备份。
+  - 文件存储根目录 `app/storage/` 已加入 `.gitignore`，不入库。
+- **教学资源管理**：
+  - 课程资源：每门课程可添加、修改、删除视频资源（支持外链 URL 或本地上传）与文件资源；课程可关联多个团队。
+  - 独立文件资源：通用教学文件 ≤50MB，支持上传、编辑信息、下载与删除，可关联多个团队。
+  - 资源文件存于 `app/storage/resources/<admin_id>/`，下载均按当前管理员鉴权。
+- **数据表**：`local_problems`、`local_problem_teams`、`problem_test_data`、`teaching_courses`、`course_resources`、`standalone_resources`，由 `create_all` 自动建表，迁移版本 v0.17.0；移除团队接口同步清理 `local_problem_teams` 关联而不删除题目，并修复了 `ScoreSnapshot` 缺失导入。
+
 ### 👨‍👩‍👧 家长账号与家长中心（v0.13.0）
 - **学生开户**：学生登录后在「信息维护 → 家长账号」里开通家长账号，每个学生**最多 2 个**。填写家长账号（2~30 位、不含空格）、称呼与关系、初始密码（至少 6 位）；家长忘记密码时由学生重置，也可以撤销账号。
 - **家长登录**：登录页 `/login` 有「学生家长登录」「管理员登录」两个并立选项；「学生家长登录」下是学生/家长共用表单，填好账号密码后点横向并排的「进入学生中心」或「进入家长中心」；`/parent/login` 直达同一页面，管理员为 `/admin/login`。家长会话用独立 Cookie `parent_session`，与管理员、学生会话互不通用。
@@ -471,6 +485,12 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 - `GET /groups/{id}/contests`（兴趣组比赛积分总榜/参赛明细/比赛清单）、`POST /groups/{id}/contests/sync`（同步组涉及团队的比赛+排行榜）
 - `GET /groups/{id}/luogu-contests`（兴趣组洛谷官方比赛参与：汇总/学生榜/全部记录/按比赛分组）、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（后台同步组内学生官方比赛成绩，进度复用 `/luogu-contests/sync/status`，含当前比赛名与进度；完成后前端自动刷新榜单）
 - `POST /contests/sync`（同步当前团队比赛，body `{contest_ids:[]}` 全部）、`GET /contests/synced`（已入库比赛列表）
+
+**🆕 管理员归属的拓展题库与教学资源（v0.17.0）**
+- 拓展题库：`GET/POST /api/team-content/problems`、`POST /api/team-content/problems/import-markdown`（body `{markdown, title?, team_ids?, auto_push?}`）、`PUT/DELETE /api/team-content/problems/{pid}`、`POST /api/team-content/problems/{pid}/push-luogu`
+- 测试数据：`GET/POST /api/team-content/problems/{pid}/testdata`（multipart `files`，同名 `.in`/`.out` 自动配对）、`DELETE /api/team-content/problems/{pid}/testdata/{case_id}`、`GET /api/team-content/problems/{pid}/testdata/{case_id}/{input|output}`
+- 课程资源：`GET/POST /api/team-content/courses`、`PUT/DELETE /api/team-content/courses/{cid}`、`POST /api/team-content/courses/{cid}/resources`（multipart `kind`/`title`/`description`/`url`/`file`）、`PUT/DELETE /api/team-content/courses/{cid}/resources/{rid}`、`GET /api/team-content/courses/{cid}/resources/{rid}/download`
+- 独立文件资源：`GET/POST /api/team-content/resources`、`PUT/DELETE /api/team-content/resources/{rid}`、`GET /api/team-content/resources/{rid}/download`
 
 **原有接口（均支持 team_id）**
 - `GET /config`、`GET /dashboard`

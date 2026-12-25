@@ -442,19 +442,22 @@ class LuoguClient:
         output_format: str = "",
         example_input: str = "",
         example_output: str = "",
+        examples: list[dict[str, str]] | None = None,
     ) -> dict:
         """在洛谷创建一道题。返回 {"pid": ...}。"""
+        if examples is None:
+            examples = (
+                [{"input": example_input, "output": example_output}]
+                if example_input or example_output
+                else []
+            )
         settings = {
             "title": title,
             "difficulty": difficulty,
             "description": description,
             "inputFormat": input_format,
             "outputFormat": output_format,
-            "examples": [
-                {"input": example_input, "output": example_output}
-            ]
-            if example_input or example_output
-            else [],
+            "examples": examples,
             "limits": {"time": [1000], "memory": [256]},
             "provider": "",
             "source": "",

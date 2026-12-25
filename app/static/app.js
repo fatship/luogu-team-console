@@ -40,6 +40,25 @@ async function api(path, opts = {}) {
   catch (e) { return { ok: false, message: "响应解析失败" }; }
 }
 
+// 上传文件（FormData）：不设置 Content-Type，由浏览器自动补 multipart boundary
+async function apiForm(path, opts = {}) {
+  const res = await fetch(withTeam(path), {
+    ...opts,
+    headers: { ...(opts.headers || {}) },
+  });
+  if (res.status === 401) {
+    const target = location.pathname + location.search + location.hash;
+    location.href = "/admin/login?mode=admin&next=" + encodeURIComponent(target);
+    return { ok: false, message: "登录已失效，正在跳转登录页" };
+  }
+  try {
+    const data = await res.json();
+    if (!res.ok && data && !data.message && data.detail) data.message = data.detail;
+    return data;
+  }
+  catch (e) { return { ok: false, message: "响应解析失败" }; }
+}
+
 // 切换当前团队：记住选择并刷新当前页面
 async function switchTeam(teamId) {
   CURRENT_TEAM = teamId ? Number(teamId) : null;
@@ -949,6 +968,7 @@ async function deleteAdminAccount(id, name) {
 // ================= 团队管理页 =================
 async function loadTeamsPage() {
   await Promise.all([loadTeamSwitcher(), loadRules()]);
+  if (typeof tcLoadActive === "function") await tcLoadActive();
   const teams = _teamsCache;
   $("#teamsSummary").textContent = `共 ${teams.length} 个团队 · ${teams.reduce((s,t)=>s+t.student_count,0)} 名学生`;
   const grid = $("#teamsGrid");
@@ -2148,13 +2168,6 @@ function bindSync() {
 }
 
 function bindOps() {
-  $("#createProblem").addEventListener("click", async () => {
-    const data = await api("/problems", { method: "POST", body: JSON.stringify({
-      title: $("#pTitle").value, description: $("#pDesc").value,
-      input_format: $("#pIn").value, output_format: $("#pOut").value,
-      example_input: $("#pExIn").value, example_output: $("#pExOut").value }) });
-    toast(data.message);
-  });
   $("#searchProblem").addEventListener("click", async () => {
     const data = await api("/problems/search", { method: "POST", body: JSON.stringify({ keyword: $("#pSearch").value, page: 1 }) });
     const box = $("#searchResult");
@@ -2466,6 +2479,7 @@ bindSync();
 bindAutoSync();
 bindOps();
 bindCommon();
+if (typeof bindTeamContent === "function") bindTeamContent();
 
 // 先加载团队列表与团队选择器，再打开默认页，保证首个请求就带上正确的 team_id
 (async function init() {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=65" />
+  <link rel="stylesheet" href="/assets/styles.css?v=66" />
 </head>
 <body>
   <header class="topbar">
@@ -49,59 +49,102 @@
   <main class="container">
     <!-- ========== 团队管理 ========== -->
     <section class="page hidden" id="page-teams">
-      <section class="panel">
-        <h2>我管理的团队 <span class="hint-inline" id="teamsSummary"></span>
-          <button class="mini" id="refreshTeams">刷新</button></h2>
-        <div class="hint">当前管理员账号只能管理自己绑定的洛谷账号拥有管理员权限的团队；不同管理员账号各自管理各自团队，互相看不到对方的数据。点击卡片的「进入」切换当前团队，其余栏目数据都会随之切换。</div>
-        <div id="teamsGrid" class="team-grid"></div>
-      </section>
-      <section class="panel">
-        <h2>添加团队</h2>
-        <div class="form row-form">
-          <input id="newTeamId" placeholder="洛谷团队 ID，如 12345" />
-          <input id="newTeamName" placeholder="团队名称（可选）" />
-          <button id="addTeamBtn">添加团队</button>
-        </div>
-        <div class="hint">添加前请先在「🔐 系统设置」绑定当前管理员的洛谷账号凭证；只能添加该洛谷账号在「我管理的团队」中具有管理员/创建者权限的团队，且一个团队只能归属一个管理员账号。添加后到「更新操作」页点「同步团队成员」拉取成员与学生档案。</div>
-      </section>
+      <div class="tabs tc-tabs">
+        <button class="tab active" data-tctab="basic">🏛️ 基础团队</button>
+        <button class="tab" data-tctab="problems">📚 拓展题库管理</button>
+        <button class="tab" data-tctab="resources">🎬 教学资源管理</button>
+      </div>
 
-      <section class="panel">
-        <h2>自建题目</h2>
-        <div class="form">
-          <input id="pTitle" placeholder="题目标题" />
-          <textarea id="pDesc" placeholder="题目背景/描述"></textarea>
-          <div class="row">
-            <input id="pIn" placeholder="输入格式说明" />
-            <input id="pOut" placeholder="输出格式说明" />
+      <!-- 基础团队 -->
+      <div class="tc-pane" id="tcPaneBasic">
+        <section class="panel">
+          <h2>我管理的团队 <span class="hint-inline" id="teamsSummary"></span>
+            <button class="mini" id="refreshTeams">刷新</button></h2>
+          <div class="hint">当前管理员账号只能管理自己绑定的洛谷账号拥有管理员权限的团队；不同管理员账号各自管理各自团队，互相看不到对方的数据。点击卡片的「进入」切换当前团队，其余栏目数据都会随之切换。</div>
+          <div id="teamsGrid" class="team-grid"></div>
+        </section>
+        <section class="panel">
+          <h2>添加团队</h2>
+          <div class="form row-form">
+            <input id="newTeamId" placeholder="洛谷团队 ID，如 12345" />
+            <input id="newTeamName" placeholder="团队名称（可选）" />
+            <button id="addTeamBtn">添加团队</button>
           </div>
-          <div class="row">
-            <input id="pExIn" placeholder="样例输入" />
-            <input id="pExOut" placeholder="样例输出" />
+          <div class="hint">添加前请先在「🔐 系统设置」绑定当前管理员的洛谷账号凭证；只能添加该洛谷账号在「我管理的团队」中具有管理员/创建者权限的团队，且一个团队只能归属一个管理员账号。添加后到「更新操作」页点「同步团队成员」拉取成员与学生档案。</div>
+        </section>
+        <section class="panel">
+          <h2>监控规则 <button class="mini" id="refreshRules">刷新</button></h2>
+          <div id="rules" class="list"></div>
+          <div class="form">
+            <input id="ruleName" placeholder="规则名称" />
+            <select id="ruleKind">
+              <option value="no_submit_days">连续N天无提交</option>
+              <option value="score_below">作业总分低于阈值</option>
+              <option value="unsolved_assignments">N个作业未解题</option>
+            </select>
+            <input id="ruleThreshold" type="number" placeholder="阈值" value="7" />
+            <button id="addRule">添加规则</button>
           </div>
-          <button id="createProblem">在洛谷创建题目</button>
-          <div class="hint">也可先搜索题目：</div>
-          <div class="row">
-            <input id="pSearch" placeholder="关键词，如 模板" />
-            <button id="searchProblem">搜索</button>
+        </section>
+      </div>
+
+      <!-- 拓展题库管理 -->
+      <div class="tc-pane hidden" id="tcPaneProblems">
+        <div class="tc-owner-note">📌 本栏目所有题目与测试数据均归属当前管理员账号，团队仅以关联方式挂载；日后移除团队，题目与测试数据仍会完整保留，可随时重新关联到其他团队。</div>
+        <section class="panel">
+          <h2>📄 Markdown 整题导入 <span class="hint-inline">粘贴完整题面，自动解析并分配至洛谷题库</span></h2>
+          <div class="hint">支持洛谷题面结构：<code># 标题</code>、<code>## 题目背景</code>、<code>## 题目描述</code>、<code>## 输入格式</code>、<code>## 输出格式</code>、<code>## 样例 #1</code>、<code>## 提示</code>。默认先存本系统并自动推送洛谷；若推送失败，本地题目仍保留，可稍后点「推送洛谷」重试。</div>
+          <div class="form">
+            <textarea id="mdProblemText" rows="10" placeholder="在此粘贴完整题目的 Markdown 代码…"></textarea>
+            <div class="row">
+              <input id="mdTitleOverride" placeholder="题目标题（可选，留空则取 # 标题）" />
+              <label class="tc-check"><input type="checkbox" id="mdAutoPush" checked /> 导入后自动分配至洛谷题库</label>
+            </div>
+            <div class="tc-team-checks" id="mdTeamChecks"></div>
+            <div><button class="primary" id="importMdProblem">解析并导入题库</button></div>
+            <div id="mdImportResult" class="tc-result hidden"></div>
           </div>
+        </section>
+        <section class="panel">
+          <h2>本系统拓展题库 <span class="hint-inline" id="tcProblemSummary"></span>
+            <button class="mini primary" id="openProblemForm">+ 模拟洛谷表单建题</button>
+            <button class="mini" id="refreshTcProblems">刷新</button></h2>
+          <div class="hint">题目题面、样例、标签、时限与测试数据均存本系统；可一键推送到洛谷题库，并勾选添加到对应团队的团队题库。支持按洛谷题面格式编辑，方便移植。</div>
+          <div id="tcProblemList" class="tc-list"></div>
+        </section>
+        <section class="panel">
+          <h2>🔍 搜索洛谷已有题目</h2>
+          <div class="row"><input id="pSearch" placeholder="关键词，如 模板" /><button id="searchProblem">搜索</button></div>
           <div id="searchResult" class="list"></div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <section class="panel">
-        <h2>监控规则 <button class="mini" id="refreshRules">刷新</button></h2>
-        <div id="rules" class="list"></div>
-        <div class="form">
-          <input id="ruleName" placeholder="规则名称" />
-          <select id="ruleKind">
-            <option value="no_submit_days">连续N天无提交</option>
-            <option value="score_below">作业总分低于阈值</option>
-            <option value="unsolved_assignments">N个作业未解题</option>
-          </select>
-          <input id="ruleThreshold" type="number" placeholder="阈值" value="7" />
-          <button id="addRule">添加规则</button>
+      <!-- 教学资源管理 -->
+      <div class="tc-pane hidden" id="tcPaneResources">
+        <div class="tc-owner-note">📌 课程与文件资源同样归属当前管理员账号，可关联到多个团队；移除团队不会删除已上传的教学资料。</div>
+        <div class="tabs tc-subtabs">
+          <button class="tab active" data-tcsub="courses">🎓 课程资源</button>
+          <button class="tab" data-tcsub="files">📁 独立文件资源</button>
         </div>
-      </section>
+        <div class="tc-subpane" id="tcSubCourses">
+          <section class="panel">
+            <h2>课程列表 <span class="hint-inline" id="courseSummary"></span>
+              <button class="mini primary" id="openCourseForm">+ 新建课程</button>
+              <button class="mini" id="refreshCourses">刷新</button></h2>
+            <div class="hint">每个课程可添加、修改与删除视频资源（支持外链或本地上传）及文件资源；课程可关联一个或多个团队。</div>
+            <div id="courseList" class="tc-list"></div>
+          </section>
+        </div>
+        <div class="tc-subpane hidden" id="tcSubFiles">
+          <section class="panel">
+            <h2>独立文件资源 <span class="hint-inline" id="standaloneSummary"></span>
+              <button class="mini primary" id="openStandaloneForm">+ 上传文件</button>
+              <button class="mini" id="refreshStandalone">刷新</button></h2>
+            <div class="hint">通用教学文件（≤50MB），支持按团队关联；上传后可在列表中下载、编辑信息或删除。</div>
+            <div id="standaloneList" class="tc-list"></div>
+          </section>
+        </div>
+      </div>
     </section>
 
     <!-- ========== 兴趣组（虚拟班级） ========== -->
@@ -580,12 +623,28 @@
     </div>
   </div>
 
+  <!-- 团队管理内容通用弹窗（题库/测试数据/课程/资源） -->
+  <div id="tcModal" class="modal hidden">
+    <div class="modal-card wide tc-modal-card">
+      <div class="tc-modal-head">
+        <h3 id="tcModalTitle">编辑</h3>
+        <button type="button" class="mini" id="tcModalClose">关闭</button>
+      </div>
+      <div id="tcModalBody" class="tc-modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="mini" id="tcModalCancel">取消</button>
+        <button type="button" class="primary" id="tcModalSubmit">保存</button>
+      </div>
+    </div>
+  </div>
+
   <footer class="app-footer">
     <span>版本 <b id="appVersion">…</b></span>
     <span>更新日期 <b id="appUpdated">…</b></span>
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=65"></script>
+  <script src="/assets/app.js?v=66"></script>
+  <script src="/assets/team_content.js?v=66"></script>
 </body>
 </html>

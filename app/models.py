@@ -737,3 +737,144 @@ class ActivityCheckin(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow
     )
+
+
+# ============================================================
+# 团队管理内容（v0.17.0）：以管理员账号为归属，团队通过关联表挂载
+# 移除团队不会删除这些内容，可重新关联到其他团队。
+# ============================================================
+
+
+class LocalProblem(Base):
+    """本系统拓展题库：模拟洛谷建题方式，题面与测试数据均存本系统。
+
+    owner_admin_id 决定归属；通过 local_problem_teams 关联到多个团队的团队题库。
+    luogu_pid 为推送到洛谷题库后回填的题号，为空表示尚未推送或推送失败。
+    """
+
+    __tablename__ = "local_problems"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_admin_id: Mapped[int] = mapped_column(
+        ForeignKey("admins.id"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), default="")
+    difficulty: Mapped[int] = mapped_column(Integer, default=1)
+    background: Mapped[str] = mapped_column(Text, default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    input_format: Mapped[str] = mapped_column(Text, default="")
+    output_format: Mapped[str] = mapped_column(Text, default="")
+    # JSON 字符串：[{"input": "...", "output": "..."}]
+    examples: Mapped[str] = mapped_column(Text, default="[]")
+    hint: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[str] = mapped_column(Text, default="[]")
+    time_limit_ms: Mapped[int] = mapped_column(Integer, default=1000)
+    memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+    source_markdown: Mapped[str] = mapped_column(Text, default="")
+    luogu_pid: Mapped[str] = mapped_column(String(30), default="")
+    push_error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class LocalProblemTeam(Base):
+    """自建题目与团队题库的多对多关联。"""
+
+    __tablename__ = "local_problem_teams"
+    __table_args__ = (
+        UniqueConstraint(
+            "problem_id", "team_id", name="uq_local_problem_team"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    problem_id: Mapped[int] = mapped_column(
+        ForeignKey("local_problems.id"), index=True
+    )
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+
+
+class ProblemTestData(Base):
+    """自建题目的本地测试数据（输入/输出文件对，存于 app/storage/testdata/）。"""
+
+    __tablename__ = "problem_test_data"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    problem_id: Mapped[int] = mapped_column(
+        ForeignKey("local_problems.id"), index=True
+    )
+    case_index: Mapped[int] = mapped_column(Integer, default=1)
+    input_path: Mapped[str] = mapped_column(String(300), default="")
+    output_path: Mapped[str] = mapped_column(String(300), default="")
+    input_name: Mapped[str] = mapped_column(String(200), default="")
+    output_name: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TeachingCourse(Base):
+    """课程资源：归属管理员，可选关联多个团队。"""
+
+    __tablename__ = "teaching_courses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_admin_id: Mapped[int] = mapped_column(
+        ForeignKey("admins.id"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    # JSON 字符串：[team_id, ...]
+    team_ids: Mapped[str] = mapped_column(Text, default="[]")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class CourseResource(Base):
+    """课程下的视频或文件资源。
+
+    kind: video（外链 url 或上传文件）/ file（上传文件）。
+    """
+
+    __tablename__ = "course_resources"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("teaching_courses.id"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), default="file")
+    title: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    file_path: Mapped[str] = mapped_column(String(300), default="")
+    file_name: Mapped[str] = mapped_column(String(200), default="")
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
+class StandaloneResource(Base):
+    """独立文件资源：归属管理员，可选关联多个团队。"""
+
+    __tablename__ = "standalone_resources"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_admin_id: Mapped[int] = mapped_column(
+        ForeignKey("admins.id"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    file_path: Mapped[str] = mapped_column(String(300), default="")
+    file_name: Mapped[str] = mapped_column(String(200), default="")
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    team_ids: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )

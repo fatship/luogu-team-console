@@ -16,6 +16,7 @@ from .api.parent import COOKIE_NAME as PARENT_COOKIE, router as parent_router
 from .api.routes import CURRENT_ADMIN_ID, CURRENT_TEAM_ID, router
 from .api.settings import router as settings_router
 from .api.student import COOKIE_NAME as STUDENT_COOKIE, router as student_router
+from .api.team_content import router as team_content_router
 from .db import async_session, init_db
 from .services import auth as auth_service
 from .services import auto_sync as auto_sync_service
@@ -175,6 +176,7 @@ app.include_router(router)
 app.include_router(settings_router)
 app.include_router(parent_router)
 app.include_router(activities_router)
+app.include_router(team_content_router)
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
