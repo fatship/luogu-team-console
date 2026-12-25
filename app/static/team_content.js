@@ -634,9 +634,13 @@ async function tcBankLoadOverview() {
   const meta = data.meta || {};
   const bc = data.bank_type_counts || {};
   const scope = btype === "P" ? "主题库（P）" : btype === "B" ? "入门与面试（B）" : "入门与面试（B）+ 主题库（P）";
-  $("#bankMeta").textContent = meta.last_sync_at
+  const ckpt = [];
+  if (Number(meta.sync_page_B) > 0) ckpt.push(`B 第 ${meta.sync_page_B} 页`);
+  if (Number(meta.sync_page_P) > 0) ckpt.push(`P 第 ${meta.sync_page_P} 页`);
+  $("#bankMeta").textContent = (meta.last_sync_at
     ? `数据源：洛谷 ${scope} · 最近同步 ${String(meta.last_sync_at).replace("T", " ")}（主题库 P ${bc.P || meta.count_P || 0} 题 / 入门与面试 B ${bc.B || meta.count_B || 0} 题 / ${meta.tag_count || 0} 个官方标签）`
-    : "尚未同步洛谷题库，点「同步洛谷题库」拉取全部题目与官方标签。";
+    : "尚未同步洛谷题库，点「同步洛谷题库」拉取全部题目与官方标签。")
+    + (ckpt.length ? ` · ⏸ 上次中断于 ${ckpt.join("、")}，再点同步将从断点继续` : "");
 
   const dist = data.difficulty_distribution || {};
   $("#bankStats").innerHTML = (data.difficulties || []).map(d =>
