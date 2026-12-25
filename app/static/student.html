@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=58" />
+  <link rel="stylesheet" href="/assets/styles.css?v=59" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -229,7 +229,7 @@
     <section class="page hidden" id="tab-apply">
       <section class="panel">
         <h2>竞赛奖项申报 <button class="mini" id="resetAwardForm">清空表单</button></h2>
-        <div class="hint">CCF 官方竞赛活动与奖项均为下拉选择，系统按官方标准自动赋予奖牌等级；只有「其他竞赛」需要填写竞赛名称和奖项名称，等级由管理员审批时确定。提交后进入待审批状态；驳回后可修改重新提交，已通过的奖项不可自行修改。</div>
+        <div class="hint">CCF 官方竞赛活动与奖项均为下拉选择，系统按官方标准自动赋予奖牌等级；只有「其他竞赛」需要填写竞赛名称和奖项名称，等级由管理员审批时确定。<b>奖项申报必须上传证书图片</b>。提交后进入待审批状态；驳回后可修改重新提交，已通过的奖项不可自行修改。</div>
         <form id="awardForm" class="student-form">
           <input type="hidden" id="awardId" />
           <label>① 竞赛活动</label>
@@ -246,8 +246,9 @@
           <div class="rating-preview" id="awardRatingPreview">选择活动与奖项后，系统自动显示评级</div>
           <label>获奖日期</label>
           <input id="awardDate" type="date" />
-          <label>证书图片（可选）</label>
+          <label>证书图片（必填）</label>
           <input id="awardCert" type="file" accept="image/jpeg,image/png,image/webp,image/gif" />
+          <div class="hint" id="awardCertHint">请上传 jpg / png / webp / gif 格式的证书图片，不超过 5MB；驳回后重新提交时若不更换证书，将沿用原证书。</div>
           <label>说明（可选）</label>
           <textarea id="awardNote" placeholder="如：指导教师、获奖名次、主办方等"></textarea>
           <button type="submit" class="primary" id="awardSubmitBtn">提交审批</button>
@@ -325,6 +326,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=58"></script>
+  <script src="/assets/student.js?v=59"></script>
 </body>
 </html>

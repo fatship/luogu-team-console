@@ -2064,7 +2064,9 @@ async def get_version() -> dict:
 
 
 # ---------- 竞赛奖项管理 ----------
-AWARD_CERT_URL_PREFIX = "/assets/uploads/certificates/"
+# 库内 certificate 存的是相对路径 uploads/certificates/<name>，
+# 静态目录挂在 /assets，因此这里只需拼 /assets/，避免路径重复导致 404。
+AWARD_CERT_URL_PREFIX = "/assets/"
 
 
 def _award_admin_dict(award: Award, student: Student, team: Team) -> dict:

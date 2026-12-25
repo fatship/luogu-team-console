@@ -585,7 +585,9 @@ async def fetch_completed_difficulty(
 
 # ---------- 竞赛奖项 ----------
 CERT_DIR = Path(__file__).resolve().parent.parent / "static" / "uploads" / "certificates"
-CERT_URL_PREFIX = "/assets/uploads/certificates/"
+# 库内 certificate 存的是相对路径 uploads/certificates/<name>，
+# 静态目录挂在 /assets，因此这里只需拼 /assets/，避免路径重复导致 404。
+CERT_URL_PREFIX = "/assets/"
 _ALLOWED_CERT_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 _MAX_CERT_BYTES = 5 * 1024 * 1024
 
@@ -773,12 +775,15 @@ async def create_my_award(
     student = await _student_of(session, account)
     uid = await _uid_of(session, account)
     fields = _resolve_award_fields(activity, award_key, custom_name, custom_award)
+    cert = await _save_certificate(certificate)
+    if not cert:
+        raise HTTPException(status_code=400, detail="请上传证书图片")
     award = Award(
         student_id=student.id,
         luogu_uid=uid,
         award_date=_check_award_date(award_date),
         note=(note or "").strip(),
-        certificate=await _save_certificate(certificate),
+        certificate=cert,
         status=Award.STATUS_PENDING,
     )
     await _apply_award_fields(award, fields)
@@ -810,6 +815,8 @@ async def update_my_award(
         raise HTTPException(status_code=400, detail="已通过的奖项不能自行修改，请联系管理员")
     fields = _resolve_award_fields(activity, award_key, custom_name, custom_award)
     new_cert = await _save_certificate(certificate)
+    if not new_cert and not award.certificate:
+        raise HTTPException(status_code=400, detail="请上传证书图片")
     if new_cert:
         _remove_certificate(award.certificate)
         award.certificate = new_cert

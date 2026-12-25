@@ -7,5 +7,5 @@
 - 较大功能变动：次版本 +1，如 v0.7.x → v0.8.0
 """
 
-APP_VERSION = "v0.16.1"
-APP_UPDATED_AT = "2026-12-24"
+APP_VERSION = "v0.16.2"
+APP_UPDATED_AT = "2026-12-25"

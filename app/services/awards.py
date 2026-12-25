@@ -74,6 +74,21 @@ COMPETITIONS: list[dict] = [
         ],
     },
     {
+        "key": "gesp",
+        "label": "GESP（CCF 编程能力等级认证）",
+        "note": "CCF 编程能力等级认证，一级最低、八级最高；八级等值 CSP-S 二级（银牌★★），七级介于 CSP-S 三级与二级之间（银牌★），六级接近 CSP-J 一级（铜牌★★★），其余级别依次递减",
+        "awards": [
+            {"key": "level1", "label": "一级", "level": "iron", "stars": 1},
+            {"key": "level2", "label": "二级", "level": "iron", "stars": 2},
+            {"key": "level3", "label": "三级", "level": "iron", "stars": 3},
+            {"key": "level4", "label": "四级", "level": "bronze", "stars": 1},
+            {"key": "level5", "label": "五级", "level": "bronze", "stars": 2},
+            {"key": "level6", "label": "六级", "level": "bronze", "stars": 3},
+            {"key": "level7", "label": "七级", "level": "silver", "stars": 1},
+            {"key": "level8", "label": "八级", "level": "silver", "stars": 2},
+        ],
+    },
+    {
         "key": "noip",
         "label": "NOIP（全国青少年信息学奥林匹克联赛）",
         "note": "全国性联赛，设一等奖/二等奖/三等奖",

@@ -30,6 +30,9 @@ async function api(path, opts = {}) {
     location.href = "/student/setup";
     return { ok: false, message: "请先完成首次设置" };
   }
+  if (!res.ok && data.ok === undefined) {
+    return { ...data, ok: false, message: data.detail || data.message || "请求失败" };
+  }
   return data;
 }
 
@@ -778,6 +781,7 @@ function resetAwardForm() {
   $("#awardCert").value = "";
   $("#awardNote").value = "";
   $("#awardSubmitBtn").textContent = "提交审批";
+  if ($("#awardCertHint")) $("#awardCertHint").textContent = "请上传 jpg / png / webp / gif 格式的证书图片，不超过 5MB；驳回后重新提交时若不更换证书，将沿用原证书。";
   updateAwardOptionsUI();
 }
 
@@ -795,6 +799,11 @@ function editAward(id) {
   $("#awardNote").value = a.note || "";
   $("#awardCert").value = "";
   $("#awardSubmitBtn").textContent = "保存并重新提交";
+  if ($("#awardCertHint")) {
+    $("#awardCertHint").textContent = a.certificate
+      ? "已上传证书（可点击查看）。若不需更换，可直接重新提交；如需更换请选择新图片。"
+      : "此记录缺少证书，请上传 jpg / png / webp / gif 格式的证书图片（不超过 5MB）。";
+  }
   $("#awardForm").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
@@ -819,12 +828,24 @@ function bindAwardForm() {
     form.append("award_date", $("#awardDate").value || "");
     form.append("note", $("#awardNote").value || "");
     const file = $("#awardCert").files[0];
+    const existing = id ? (_myAwards.find(x => x.id === Number(id)) || null) : null;
+    if (!file && !(existing && existing.certificate)) {
+      toast("请上传证书图片");
+      $("#awardCert").focus();
+      return;
+    }
     if (file) form.append("certificate", file);
-    const data = await api(
-      id ? `/api/student/awards/${id}` : "/api/student/awards",
-      { method: id ? "PUT" : "POST", body: form }
-    );
-    toast(data.message || (id ? "已保存" : "已提交"));
+    $("#awardSubmitBtn").disabled = true;
+    let data;
+    try {
+      data = await api(
+        id ? `/api/student/awards/${id}` : "/api/student/awards",
+        { method: id ? "PUT" : "POST", body: form }
+      );
+    } finally {
+      $("#awardSubmitBtn").disabled = false;
+    }
+    toast(data.message || (data.ok ? (id ? "已保存" : "已提交") : "提交失败"));
     if (data.ok) { resetAwardForm(); loadAwards(); }
   });
   $("#resetAwardForm").addEventListener("click", resetAwardForm);
