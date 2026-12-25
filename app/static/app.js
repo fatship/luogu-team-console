@@ -948,7 +948,7 @@ async function deleteAdminAccount(id, name) {
 
 // ================= 团队管理页 =================
 async function loadTeamsPage() {
-  await loadTeamSwitcher();
+  await Promise.all([loadTeamSwitcher(), loadRules()]);
   const teams = _teamsCache;
   $("#teamsSummary").textContent = `共 ${teams.length} 个团队 · ${teams.reduce((s,t)=>s+t.student_count,0)} 名学生`;
   const grid = $("#teamsGrid");
@@ -2010,7 +2010,7 @@ async function loadRules() {
 }
 
 async function loadOpsPage() {
-  await Promise.all([loadRules(), loadSyncScope(), loadAutoSync()]);
+  await Promise.all([loadSyncScope(), loadAutoSync()]);
 }
 
 let _autoSyncEnabled = true;

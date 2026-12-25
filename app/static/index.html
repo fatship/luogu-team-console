@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=64" />
+  <link rel="stylesheet" href="/assets/styles.css?v=65" />
 </head>
 <body>
   <header class="topbar">
@@ -63,6 +63,44 @@
           <button id="addTeamBtn">添加团队</button>
         </div>
         <div class="hint">添加前请先在「🔐 系统设置」绑定当前管理员的洛谷账号凭证；只能添加该洛谷账号在「我管理的团队」中具有管理员/创建者权限的团队，且一个团队只能归属一个管理员账号。添加后到「更新操作」页点「同步团队成员」拉取成员与学生档案。</div>
+      </section>
+
+      <section class="panel">
+        <h2>自建题目</h2>
+        <div class="form">
+          <input id="pTitle" placeholder="题目标题" />
+          <textarea id="pDesc" placeholder="题目背景/描述"></textarea>
+          <div class="row">
+            <input id="pIn" placeholder="输入格式说明" />
+            <input id="pOut" placeholder="输出格式说明" />
+          </div>
+          <div class="row">
+            <input id="pExIn" placeholder="样例输入" />
+            <input id="pExOut" placeholder="样例输出" />
+          </div>
+          <button id="createProblem">在洛谷创建题目</button>
+          <div class="hint">也可先搜索题目：</div>
+          <div class="row">
+            <input id="pSearch" placeholder="关键词，如 模板" />
+            <button id="searchProblem">搜索</button>
+          </div>
+          <div id="searchResult" class="list"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>监控规则 <button class="mini" id="refreshRules">刷新</button></h2>
+        <div id="rules" class="list"></div>
+        <div class="form">
+          <input id="ruleName" placeholder="规则名称" />
+          <select id="ruleKind">
+            <option value="no_submit_days">连续N天无提交</option>
+            <option value="score_below">作业总分低于阈值</option>
+            <option value="unsolved_assignments">N个作业未解题</option>
+          </select>
+          <input id="ruleThreshold" type="number" placeholder="阈值" value="7" />
+          <button id="addRule">添加规则</button>
+        </div>
       </section>
     </section>
 
@@ -347,44 +385,6 @@
         </div>
         <div class="hint" id="autoSyncDetail">仅执行增量任务：成员名册 upsert、按 record_id 增量拉取提交、本地成绩快照、团队比赛增量同步、公开赛增量同步（近 30 天已结束比赛，已有名次自动跳过）；不做全量历史回拉或已完成榜单重算。</div>
       </section>
-
-      <section class="panel">
-        <h2>自建题目</h2>
-        <div class="form">
-          <input id="pTitle" placeholder="题目标题" />
-          <textarea id="pDesc" placeholder="题目背景/描述"></textarea>
-          <div class="row">
-            <input id="pIn" placeholder="输入格式说明" />
-            <input id="pOut" placeholder="输出格式说明" />
-          </div>
-          <div class="row">
-            <input id="pExIn" placeholder="样例输入" />
-            <input id="pExOut" placeholder="样例输出" />
-          </div>
-          <button id="createProblem">在洛谷创建题目</button>
-          <div class="hint">也可先搜索题目：</div>
-          <div class="row">
-            <input id="pSearch" placeholder="关键词，如 模板" />
-            <button id="searchProblem">搜索</button>
-          </div>
-          <div id="searchResult" class="list"></div>
-        </div>
-      </section>
-
-      <section class="panel">
-        <h2>监控规则 <button class="mini" id="refreshRules">刷新</button></h2>
-        <div id="rules" class="list"></div>
-        <div class="form">
-          <input id="ruleName" placeholder="规则名称" />
-          <select id="ruleKind">
-            <option value="no_submit_days">连续N天无提交</option>
-            <option value="score_below">作业总分低于阈值</option>
-            <option value="unsolved_assignments">N个作业未解题</option>
-          </select>
-          <input id="ruleThreshold" type="number" placeholder="阈值" value="7" />
-          <button id="addRule">添加规则</button>
-        </div>
-      </section>
     </section>
 
     <!-- ========== 系统设置 ========== -->
@@ -586,6 +586,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=64"></script>
+  <script src="/assets/app.js?v=65"></script>
 </body>
 </html>
