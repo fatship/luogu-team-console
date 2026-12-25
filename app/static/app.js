@@ -2479,7 +2479,6 @@ bindSync();
 bindAutoSync();
 bindOps();
 bindCommon();
-if (typeof bindTeamContent === "function") bindTeamContent();
 
 // 先加载团队列表与团队选择器，再打开默认页，保证首个请求就带上正确的 team_id
 (async function init() {

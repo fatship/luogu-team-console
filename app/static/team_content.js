@@ -478,26 +478,39 @@ async function tcDeleteStandalone(rid, title) {
 
 // ================= 事件绑定 =================
 
+function tcBind(id, evt, fn) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener(evt, fn);
+  else console.warn("team_content: 未找到元素 #" + id);
+}
+
 function bindTeamContent() {
   $$("[data-tctab]").forEach(b => b.addEventListener("click", () => tcSwitchTab(b.dataset.tctab)));
   $$("[data-tcsub]").forEach(b => b.addEventListener("click", () => tcSwitchSub(b.dataset.tcsub)));
-  $("#importMdProblem").addEventListener("click", tcImportMarkdown);
-  $("#openProblemForm").addEventListener("click", () => tcOpenProblemForm());
-  $("#refreshTcProblems").addEventListener("click", tcLoadProblems);
+  tcBind("importMdProblem", "click", tcImportMarkdown);
+  tcBind("openProblemForm", "click", () => tcOpenProblemForm());
+  tcBind("refreshTcProblems", "click", tcLoadProblems);
 
-  $("#openCourseForm").addEventListener("click", () => tcOpenCourseForm());
-  $("#refreshCourses").addEventListener("click", tcLoadCourses);
-  $("#openStandaloneForm").addEventListener("click", () => tcOpenStandaloneForm());
-  $("#refreshStandalone").addEventListener("click", tcLoadStandalone);
+  tcBind("openCourseForm", "click", () => tcOpenCourseForm());
+  tcBind("refreshCourses", "click", tcLoadCourses);
+  tcBind("openStandaloneForm", "click", () => tcOpenStandaloneForm());
+  tcBind("refreshStandalone", "click", tcLoadStandalone);
 
-  $("#tcModalClose").addEventListener("click", tcCloseModal);
-  $("#tcModalCancel").addEventListener("click", tcCloseModal);
-  $("#tcModal").addEventListener("click", e => { if (e.target.id === "tcModal") tcCloseModal(); });
-  $("#tcModalSubmit").addEventListener("click", async () => {
+  tcBind("tcModalClose", "click", tcCloseModal);
+  tcBind("tcModalCancel", "click", tcCloseModal);
+  tcBind("tcModal", "click", e => { if (e.target.id === "tcModal") tcCloseModal(); });
+  tcBind("tcModalSubmit", "click", async () => {
     if (!_tcModalSubmit) return;
     const btn = $("#tcModalSubmit");
     btn.disabled = true;
     try { await _tcModalSubmit(); }
     finally { btn.disabled = false; }
   });
+}
+
+// 本文件在 app.js 之后加载，必须在此自行完成绑定（app.js 执行时本文件尚未就绪）
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bindTeamContent);
+} else {
+  bindTeamContent();
 }
