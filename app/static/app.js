@@ -2287,6 +2287,12 @@ async function loadAwardsPage() {
   body.innerHTML = _awards.map(a => {
     const stCls = a.status === "approved" ? "ok" : a.status === "rejected" ? "danger" : "warning";
     const cert = a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看</a>` : "—";
+    const cspRound = a.activity === "csp_j" || a.activity === "csp_s";
+    const roundTag = cspRound
+      ? ((a.first_round_hints || []).length
+          ? `<div class="tag danger" style="margin-top:4px">⚠️ 疑似第一轮，须核对</div>`
+          : `<div class="tag warning" style="margin-top:4px">⚠️ 须核对第二轮证书</div>`)
+      : "";
     const actions = `<button class="mini" onclick="deleteAwardAdmin(${a.id})">删除</button>`
       + (a.status === "pending" ? `<button class="mini primary" onclick="openAwardReview(${a.id})">审批</button>` : "");
     const finalRating = a.level
@@ -2297,7 +2303,7 @@ async function loadAwardsPage() {
       : "—";
     return `<tr>
       <td class="name">${esc(a.student_name || a.luogu_name || "—")}<div class="sub">${esc(a.student_grade || "")} ${esc(a.student_class || "")}</div></td>
-      <td>${awardActivity(a)}</td>
+      <td>${awardActivity(a)}${roundTag}</td>
       <td>${awardName(a)}</td>
       <td>${finalRating}</td>
       <td class="sub">${claimed}</td>
@@ -2317,6 +2323,23 @@ function openAwardReview(id) {
   const award = a.award_label || a.custom_award || "未填写奖项";
   const auto = a.level ? `${MEDAL_LABEL[a.level] || a.level}${"★".repeat(Math.max(1, Math.min(3, Number(a.stars) || 1)))}` : "待管理员定级";
   $("#awardModalInfo").textContent = `${a.student_name || a.luogu_name} · ${activity} · ${award} · 当前评级 ${auto}`;
+  const cspRound = a.activity === "csp_j" || a.activity === "csp_s";
+  const notice = $("#awardRoundNotice");
+  const rejectFirst = $("#rejectFirstRoundAward");
+  notice.classList.toggle("hidden", !cspRound);
+  rejectFirst.classList.toggle("hidden", !cspRound);
+  $("#awardRoundVerified").checked = !!a.second_round_verified;
+  if (cspRound) {
+    const hints = a.first_round_hints || [];
+    const parts = [];
+    parts.push(`学生声明：${a.second_round_confirmed ? "已确认上传为第二轮证书" : "未确认（历史记录或漏填）"}`);
+    if (a.certificate) parts.push(`<a href="${esc(a.certificate)}" target="_blank" rel="noopener" style="font-weight:600">打开证书核对 ↗</a>`);
+    if (hints.length) {
+      parts.push(`<div class="csp-round-suspect">⚠️ 疑似第一轮线索（命中：${esc(hints.join("、"))}，来自学生说明或证书原文件名），请务必打开证书核对轮次！</div>`);
+    }
+    if (a.certificate_original) parts.push(`证书原文件名：${esc(a.certificate_original)}`);
+    $("#awardRoundDetail").innerHTML = parts.join("<div style='margin-top:4px'></div>");
+  }
   $("#awardReviewLevel").value = a.level || a.claimed_level || "bronze";
   $("#awardReviewStars").value = String(a.stars || 1);
   $("#awardReviewNote").value = "";
@@ -2330,17 +2353,26 @@ function closeAwardReview() {
 
 async function submitAwardReview(action) {
   if (!_reviewAwardId) return;
+  const a = _awards.find(x => x.id === _reviewAwardId);
+  const cspRound = a && (a.activity === "csp_j" || a.activity === "csp_s");
+  const verified = !!$("#awardRoundVerified").checked;
+  if (action === "approve" && cspRound && !verified) {
+    toast("请先打开证书核对为 CSP-J / CSP-S 第二轮成绩，并勾选核对确认");
+    $("#awardRoundVerified").focus();
+    return;
+  }
   const payload = {
     action,
     level: $("#awardReviewLevel").value,
     stars: Number($("#awardReviewStars").value) || 1,
     review_note: $("#awardReviewNote").value,
+    second_round_verified: action === "approve" && cspRound ? verified : false,
   };
   const data = await api(`/awards/${_reviewAwardId}/review`, {
     method: "POST", body: JSON.stringify(payload),
   });
   toast(data.message || "审批完成");
-  closeAwardReview();
+  if (data.ok) closeAwardReview();
   loadAwardsPage();
 }
 
@@ -2383,6 +2415,10 @@ function bindCommon() {
   $("#cancelAwardReview").addEventListener("click", closeAwardReview);
   $("#approveAward").addEventListener("click", () => submitAwardReview("approve"));
   $("#rejectAward").addEventListener("click", () => submitAwardReview("reject"));
+  $("#rejectFirstRoundAward").addEventListener("click", () => {
+    $("#awardReviewNote").value = "经核对为第一轮成绩证书；本系统只认可 CSP-J / CSP-S 第二轮（上机认证）成绩，请上传第二轮证书后重新申报。";
+    submitAwardReview("reject");
+  });
   $("#awardModal").addEventListener("click", e => { if (e.target.id === "awardModal") closeAwardReview(); });
   $("#saveEdit").addEventListener("click", saveEdit);
   $("#cancelEdit").addEventListener("click", closeEdit);

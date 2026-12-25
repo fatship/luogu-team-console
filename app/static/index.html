@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=60" />
+  <link rel="stylesheet" href="/assets/styles.css?v=61" />
 </head>
 <body>
   <header class="topbar">
@@ -270,7 +270,7 @@
             <tbody id="awardsBody"></tbody>
           </table>
         </div>
-        <div class="hint">CCF 官方竞赛由学生下拉选择活动与奖项，系统按统一标准自动评级（显示在「申报评级」列）；其他竞赛需学生自填名称与奖项，由管理员审批时定级。审批可修正奖牌与星级，只有通过审批的奖项才会在学生端荣誉角落与成果墙展示；驳回后学生可修改并重新提交。</div>
+        <div class="hint">CCF 官方竞赛由学生下拉选择活动与奖项，系统按统一标准自动评级（显示在「申报评级」列）；其他竞赛需学生自填名称与奖项，由管理员审批时定级。<b>CSP-J / CSP-S 只认可第二轮（上机认证）成绩，第一轮成绩不作为收集参考</b>，审批时须核对证书轮次并勾选确认。审批可修正奖牌与星级，只有通过审批的奖项才会在学生端荣誉角落与成果墙展示；驳回后学生可修改并重新提交。</div>
       </section>
     </section>
 
@@ -541,6 +541,12 @@
     <div class="modal-card">
       <h3>审批竞赛奖项</h3>
       <div id="awardModalInfo" class="hint">加载中…</div>
+      <div id="awardRoundNotice" class="csp-round-warning hidden">
+        <div class="csp-round-title">⚠️ CSP-J / CSP-S 证书核对提醒</div>
+        <div>本系统<b>只认可第二轮（上机认证）成绩证书</b>；<b>第一轮成绩不作为收集参考</b>。请打开证书逐项核对后再审批。</div>
+        <div id="awardRoundDetail" class="csp-round-detail"></div>
+        <label class="csp-round-check"><input type="checkbox" id="awardRoundVerified" /> 我已核对证书为第二轮（上机认证）成绩证书</label>
+      </div>
       <label>最终奖牌（可修正申报评级）</label>
       <select id="awardReviewLevel">
         <option value="diamond">💎 钻石</option><option value="gold">🥇 金牌</option>
@@ -555,6 +561,7 @@
       <textarea id="awardReviewNote" placeholder="可填写通过说明或驳回原因"></textarea>
       <div class="modal-actions">
         <button class="mini" id="cancelAwardReview">取消</button>
+        <button class="mini danger hidden" id="rejectFirstRoundAward">驳回（第一轮证书）</button>
         <button class="mini danger" id="rejectAward">驳回</button>
         <button class="primary" id="approveAward">通过</button>
       </div>
@@ -585,6 +592,6 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=60"></script>
+  <script src="/assets/app.js?v=61"></script>
 </body>
 </html>

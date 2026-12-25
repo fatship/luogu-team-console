@@ -795,7 +795,11 @@ function currentActivity() {
 
 function updateAwardOptionsUI() {
   const comp = currentActivity();
-  const other = $("#awardActivity").value === (_awardOptions ? _awardOptions.other_key : "__other__");
+  const act = $("#awardActivity").value;
+  const other = act === (_awardOptions ? _awardOptions.other_key : "__other__");
+  const cspRound = act === "csp_j" || act === "csp_s";
+  $("#cspRoundWarning").classList.toggle("hidden", !cspRound);
+  if (!cspRound) $("#awardSecondRoundConfirm").checked = false;
   $("#activityNote").textContent = comp ? (comp.note || "") : "";
   $("#otherFields").classList.toggle("hidden", !other);
   const keySel = $("#awardKey");
@@ -848,6 +852,7 @@ function resetAwardForm() {
   $("#awardDate").value = "";
   $("#awardCert").value = "";
   $("#awardNote").value = "";
+  $("#awardSecondRoundConfirm").checked = false;
   $("#awardSubmitBtn").textContent = "提交审批";
   if ($("#awardCertHint")) $("#awardCertHint").textContent = "请上传 jpg / png / webp / gif 格式的证书图片，不超过 5MB；驳回后重新提交时若不更换证书，将沿用原证书。";
   updateAwardOptionsUI();
@@ -859,6 +864,7 @@ function editAward(id) {
   $("#awardId").value = String(a.id);
   $("#awardActivity").value = a.activity || "";
   updateAwardOptionsUI();
+  $("#awardSecondRoundConfirm").checked = !!a.second_round_confirmed;
   $("#awardKey").value = a.award_key || "";
   $("#awardCustomName").value = a.custom_name || "";
   $("#awardCustomAward").value = a.custom_award || "";
@@ -903,6 +909,14 @@ function bindAwardForm() {
       return;
     }
     if (file) form.append("certificate", file);
+    if ($("#awardActivity").value === "csp_j" || $("#awardActivity").value === "csp_s") {
+      if (!$("#awardSecondRoundConfirm").checked) {
+        toast("CSP-J / CSP-S 只认可第二轮成绩，请先勾选确认证书为第二轮");
+        $("#awardSecondRoundConfirm").focus();
+        return;
+      }
+      form.append("second_round_confirmed", "1");
+    }
     $("#awardSubmitBtn").disabled = true;
     let data;
     try {

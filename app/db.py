@@ -542,6 +542,23 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
             "ALTER TABLE students ADD COLUMN photo VARCHAR(300) NOT NULL DEFAULT ''",
         ),
     ),
+    (
+        "v0.16.4",
+        lambda c: (
+            _ensure_column(
+                c, "awards", "certificate_original",
+                "ALTER TABLE awards ADD COLUMN certificate_original VARCHAR(200) NOT NULL DEFAULT ''",
+            ),
+            _ensure_column(
+                c, "awards", "second_round_confirmed",
+                "ALTER TABLE awards ADD COLUMN second_round_confirmed BOOLEAN NOT NULL DEFAULT 0",
+            ),
+            _ensure_column(
+                c, "awards", "second_round_verified",
+                "ALTER TABLE awards ADD COLUMN second_round_verified BOOLEAN NOT NULL DEFAULT 0",
+            ),
+        ),
+    ),
 ]
 
 

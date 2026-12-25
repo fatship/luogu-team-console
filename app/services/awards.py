@@ -34,6 +34,30 @@ STAR_LABEL = {1: "★", 2: "★★", 3: "★★★"}
 
 OTHER_KEY = "other"
 
+# CSP-J / CSP-S 只认可第二轮（上机认证）成绩，第一轮不作为收集参考
+CSP_ROUND_ACTIVITIES = ("csp_j", "csp_s")
+FIRST_ROUND_KEYWORDS = ("第一轮", "第1轮", "初赛", "笔试", "入围", "成绩单", "入门级第一轮", "提高级第一轮")
+SECOND_ROUND_KEYWORDS = ("第二轮", "第2轮", "复赛", "上机认证")
+
+
+def is_csp_round_activity(activity: str) -> bool:
+    return activity in CSP_ROUND_ACTIVITIES
+
+
+def first_round_hints(activity: str, *texts: str | None) -> list[str]:
+    """从学生说明 / 证书原文件名中找第一轮线索，供教师审批时重点核对。"""
+    if not is_csp_round_activity(activity):
+        return []
+    blob = " ".join(t or "" for t in texts)
+    return [k for k in FIRST_ROUND_KEYWORDS if k in blob]
+
+
+def second_round_hints(activity: str, *texts: str | None) -> list[str]:
+    if not is_csp_round_activity(activity):
+        return []
+    blob = " ".join(t or "" for t in texts)
+    return [k for k in SECOND_ROUND_KEYWORDS if k in blob]
+
 
 def level_rank(level: str, stars: int) -> int:
     """把等级+星级折算为 1~15 的排序分，越大越强。"""
@@ -56,7 +80,7 @@ COMPETITIONS: list[dict] = [
     {
         "key": "csp_j",
         "label": "CSP-J（入门组）",
-        "note": "CCF 非专业级软件能力认证入门组，按成绩评一级/二级/三级能力等级",
+        "note": "CCF 非专业级软件能力认证入门组，按成绩评一级/二级/三级能力等级；本系统只认可第二轮（上机认证）成绩，第一轮成绩不作为收集参考",
         "awards": [
             {"key": "level1", "label": "一级", "level": "silver", "stars": 2},
             {"key": "level2", "label": "二级", "level": "bronze", "stars": 2},
@@ -66,7 +90,7 @@ COMPETITIONS: list[dict] = [
     {
         "key": "csp_s",
         "label": "CSP-S（提高组）",
-        "note": "CCF 非专业级软件能力认证提高组，按成绩评一级/二级/三级能力等级",
+        "note": "CCF 非专业级软件能力认证提高组，按成绩评一级/二级/三级能力等级；本系统只认可第二轮（上机认证）成绩，第一轮成绩不作为收集参考",
         "awards": [
             {"key": "level1", "label": "一级", "level": "gold", "stars": 2},
             {"key": "level2", "label": "二级", "level": "silver", "stars": 2},

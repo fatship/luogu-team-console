@@ -2090,6 +2090,12 @@ def _award_admin_dict(award: Award, student: Student, team: Team) -> dict:
         "claimed_level": award.claimed_level,
         "award_date": award.award_date,
         "certificate": (AWARD_CERT_URL_PREFIX + award.certificate) if award.certificate else "",
+        "certificate_original": award.certificate_original or "",
+        "second_round_confirmed": bool(award.second_round_confirmed),
+        "second_round_verified": bool(award.second_round_verified),
+        "first_round_hints": award_service.first_round_hints(
+            award.activity, award.note, award.certificate_original
+        ),
         "note": award.note,
         "status": award.status,
         "review_note": award.review_note,
@@ -2184,6 +2190,15 @@ async def review_award(
             raise HTTPException(status_code=400, detail="请先为该奖项指定等级")
         if not award.stars:
             award.stars = 1
+        if award_service.is_csp_round_activity(award.activity):
+            if not payload.second_round_verified:
+                raise HTTPException(
+                    status_code=400,
+                    detail="请先打开证书核对为 CSP-J / CSP-S 第二轮（上机认证）成绩，再勾选核对确认",
+                )
+            award.second_round_verified = True
+        else:
+            award.second_round_verified = False
         award.status = Award.STATUS_APPROVED
         award.review_note = note
     elif action == "reject":

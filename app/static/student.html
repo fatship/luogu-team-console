@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=60" />
+  <link rel="stylesheet" href="/assets/styles.css?v=61" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -243,7 +243,7 @@
     <section class="page hidden" id="tab-apply">
       <section class="panel">
         <h2>竞赛奖项申报 <button class="mini" id="resetAwardForm">清空表单</button></h2>
-        <div class="hint">CCF 官方竞赛活动与奖项均为下拉选择，系统按官方标准自动赋予奖牌等级；只有「其他竞赛」需要填写竞赛名称和奖项名称，等级由管理员审批时确定。<b>奖项申报必须上传证书图片</b>。提交后进入待审批状态；驳回后可修改重新提交，已通过的奖项不可自行修改。</div>
+        <div class="hint">CCF 官方竞赛活动与奖项均为下拉选择，系统按官方标准自动赋予奖牌等级；只有「其他竞赛」需要填写竞赛名称和奖项名称，等级由管理员审批时确定。<b>奖项申报必须上传证书图片</b>；CSP-J / CSP-S 只认可第二轮（上机认证）成绩，第一轮成绩不作为收集参考。提交后进入待审批状态；驳回后可修改重新提交，已通过的奖项不可自行修改。</div>
         <form id="awardForm" class="student-form">
           <input type="hidden" id="awardId" />
           <label>① 竞赛活动</label>
@@ -258,6 +258,11 @@
             <select id="awardCustomAward"><option value="">请选择</option></select>
           </div>
           <div class="rating-preview" id="awardRatingPreview">选择活动与奖项后，系统自动显示评级</div>
+          <div id="cspRoundWarning" class="csp-round-warning hidden">
+            <div class="csp-round-title">⚠️ 重要提醒：本系统只认可 CSP-J / CSP-S 第二轮成绩</div>
+            <div>只收集<b>第二轮（上机认证）</b>成绩证书；<b>第一轮（笔试/资格认证）成绩不作为收集参考</b>，请勿上传第一轮成绩单或入围证明。教师审核时会逐份核对证书轮次。</div>
+            <label class="csp-round-check"><input type="checkbox" id="awardSecondRoundConfirm" /> 我确认上传的证书是第二轮（上机认证）成绩证书</label>
+          </div>
           <label>获奖日期</label>
           <input id="awardDate" type="date" />
           <label>证书图片（必填）</label>
@@ -340,6 +345,6 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=60"></script>
+  <script src="/assets/student.js?v=61"></script>
 </body>
 </html>

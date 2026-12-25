@@ -495,6 +495,10 @@ class Award(Base):
     claimed_level: Mapped[str] = mapped_column(String(20), default=LEVEL_BRONZE)
     award_date: Mapped[str] = mapped_column(String(20), default="")  # YYYY-MM-DD
     certificate: Mapped[str] = mapped_column(String(300), default="")  # 相对路径
+    certificate_original: Mapped[str] = mapped_column(String(200), default="")  # 上传原文件名
+    # CSP-J / CSP-S 第二轮声明与教师核对留痕（第一轮成绩不作为收集参考）
+    second_round_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    second_round_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     note: Mapped[str] = mapped_column(Text, default="")  # 学生说明
     status: Mapped[str] = mapped_column(
         String(20), default=STATUS_PENDING, index=True

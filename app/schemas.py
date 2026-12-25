@@ -294,6 +294,10 @@ class AwardOut(BaseModel):
     claimed_level: str
     award_date: str
     certificate: str
+    certificate_original: str = ""
+    second_round_confirmed: bool = False
+    second_round_verified: bool = False
+    first_round_hints: list[str] = []
     note: str
     status: str
     review_note: str
@@ -315,6 +319,7 @@ class AwardReviewIn(BaseModel):
     level: Optional[str] = None
     stars: Optional[int] = None
     review_note: Optional[str] = None
+    second_round_verified: bool = False  # CSP-J / CSP-S 教师已核对证书为第二轮
 
 
 class LuoguContestAwardOut(BaseModel):

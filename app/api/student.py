@@ -698,6 +698,12 @@ def _award_dict(a: Award) -> dict:
         "claimed_level": a.claimed_level,
         "award_date": a.award_date,
         "certificate": (CERT_URL_PREFIX + a.certificate) if a.certificate else "",
+        "certificate_original": a.certificate_original or "",
+        "second_round_confirmed": bool(a.second_round_confirmed),
+        "second_round_verified": bool(a.second_round_verified),
+        "first_round_hints": award_service.first_round_hints(
+            a.activity, a.note, a.certificate_original
+        ),
         "note": a.note,
         "status": a.status,
         "review_note": a.review_note,
@@ -721,21 +727,23 @@ def _check_award_date(value: str) -> str:
     return value
 
 
-async def _save_certificate(upload: UploadFile | None) -> str:
+async def _save_certificate(upload: UploadFile | None) -> tuple[str, str]:
+    """保存证书图片，返回（库内相对路径, 上传原文件名）。"""
     if not upload or not upload.filename:
-        return ""
+        return "", ""
+    original = Path(upload.filename).name[:200]
     ext = Path(upload.filename).suffix.lower()
     if ext not in _ALLOWED_CERT_EXT:
         raise HTTPException(status_code=400, detail="证书图片仅支持 jpg / png / webp / gif")
     data = await upload.read()
     if not data:
-        return ""
+        return "", ""
     if len(data) > _MAX_CERT_BYTES:
         raise HTTPException(status_code=400, detail="证书图片不能超过 5MB")
     CERT_DIR.mkdir(parents=True, exist_ok=True)
     name = f"{uuid.uuid4().hex}{ext}"
     (CERT_DIR / name).write_bytes(data)
-    return f"uploads/certificates/{name}"
+    return f"uploads/certificates/{name}", original
 
 
 def _remove_certificate(relative: str) -> None:
@@ -860,13 +868,20 @@ async def create_my_award(
     award_date: str = Form(""),
     note: str = Form(""),
     certificate: UploadFile | None = File(None),
+    second_round_confirmed: str = Form(""),
     account: StudentAccount = Depends(current_account),
     session: AsyncSession = Depends(get_session),
 ):
     student = await _student_of(session, account)
     uid = await _uid_of(session, account)
     fields = _resolve_award_fields(activity, award_key, custom_name, custom_award)
-    cert = await _save_certificate(certificate)
+    confirmed = str(second_round_confirmed or "").lower() in ("1", "true", "on", "yes")
+    if award_service.is_csp_round_activity(fields["activity"]) and not confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="CSP-J / CSP-S 只认可第二轮（上机认证）成绩，请勾选确认证书为第二轮成绩",
+        )
+    cert, cert_original = await _save_certificate(certificate)
     if not cert:
         raise HTTPException(status_code=400, detail="请上传证书图片")
     award = Award(
@@ -875,6 +890,8 @@ async def create_my_award(
         award_date=_check_award_date(award_date),
         note=(note or "").strip(),
         certificate=cert,
+        certificate_original=cert_original,
+        second_round_confirmed=confirmed,
         status=Award.STATUS_PENDING,
     )
     await _apply_award_fields(award, fields)
@@ -893,6 +910,7 @@ async def update_my_award(
     award_date: str = Form(""),
     note: str = Form(""),
     certificate: UploadFile | None = File(None),
+    second_round_confirmed: str = Form(""),
     account: StudentAccount = Depends(current_account),
     session: AsyncSession = Depends(get_session),
 ):
@@ -905,12 +923,21 @@ async def update_my_award(
     if award.status == Award.STATUS_APPROVED:
         raise HTTPException(status_code=400, detail="已通过的奖项不能自行修改，请联系管理员")
     fields = _resolve_award_fields(activity, award_key, custom_name, custom_award)
-    new_cert = await _save_certificate(certificate)
+    confirmed = str(second_round_confirmed or "").lower() in ("1", "true", "on", "yes")
+    if award_service.is_csp_round_activity(fields["activity"]) and not confirmed:
+        raise HTTPException(
+            status_code=400,
+            detail="CSP-J / CSP-S 只认可第二轮（上机认证）成绩，请勾选确认证书为第二轮成绩",
+        )
+    new_cert, new_cert_original = await _save_certificate(certificate)
     if not new_cert and not award.certificate:
         raise HTTPException(status_code=400, detail="请上传证书图片")
     if new_cert:
         _remove_certificate(award.certificate)
         award.certificate = new_cert
+        award.certificate_original = new_cert_original
+    award.second_round_confirmed = confirmed
+    award.second_round_verified = False
     await _apply_award_fields(award, fields)
     award.award_date = _check_award_date(award_date)
     award.note = (note or "").strip()

@@ -573,6 +573,25 @@ button.danger { background: var(--danger); }
   font-size: 12px; background: #fff; max-width: 260px;
 }
 .student-photo-actions button { margin-top: 0; }
+/* ---- CSP-J / CSP-S 第二轮成绩提醒 ---- */
+.csp-round-warning {
+  border: 1px solid #fca5a5; border-left: 4px solid var(--danger, #dc2626);
+  background: #fef2f2; color: #991b1b; border-radius: 8px;
+  padding: 10px 12px; font-size: 13px; line-height: 1.6; margin: 10px 0;
+}
+.csp-round-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+.csp-round-check {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px;
+  font-weight: 600; color: #7f1d1d; cursor: pointer;
+}
+.csp-round-check input { width: auto; margin: 0; }
+.csp-round-detail { margin-top: 8px; font-size: 12px; color: #7f1d1d; }
+.csp-round-suspect {
+  margin-top: 6px; padding: 6px 8px; border-radius: 6px;
+  background: #fee2e2; border: 1px solid #fca5a5; font-weight: 700;
+}
+.csp-round-detail a { color: #b91c1c; }
+.modal-card .csp-round-check { color: #7f1d1d; }
 @media (max-width: 600px) {
   .student-photo-box { flex-direction: column; align-items: center; text-align: center; }
   .student-photo-actions { justify-content: center; }
