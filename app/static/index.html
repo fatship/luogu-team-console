@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=69" />
+  <link rel="stylesheet" href="/assets/styles.css?v=70" />
 </head>
 <body>
   <header class="topbar">
@@ -244,7 +244,7 @@
 
       <!-- 洛谷题库算法分类（入门与面试 B 类） -->
       <div class="tc-pane hidden" id="tcPaneBank">
-        <div class="tc-owner-note">📌 本页解析洛谷「入门与面试」题库（B 类）全部题目，按洛谷官方添加的标签归类并本地缓存；点左侧分类树或标签页选题，也可按学生已做题与难度/标签推荐题目。</div>
+        <div class="tc-owner-note">📌 本页解析洛谷「入门与面试」（B 类）与「主题库」（P 类）全部题目，按洛谷官方添加的标签归类并本地缓存；点左侧分类树或标签页选题，也可按学生已做题与难度/标签推荐题目。</div>
         <section class="panel">
           <h2>🧭 洛谷题库算法分类 <span class="hint-inline" id="bankSummary"></span>
             <button class="mini primary" id="bankSyncBtn">🔄 同步洛谷题库</button>
@@ -264,7 +264,12 @@
             </aside>
             <div class="bank-main">
               <div class="bank-filters">
-                <input id="bankKeyword" placeholder="搜索题号 / 标题，如 B2004、回文" />
+                <select id="bankType" title="题库范围">
+                  <option value="">全部题库（B+P）</option>
+                  <option value="P">主题库（P）</option>
+                  <option value="B">入门与面试（B）</option>
+                </select>
+                <input id="bankKeyword" placeholder="搜索题号 / 标题，如 B2004、P1000、回文" />
                 <select id="bankDifficulty"><option value="">全部难度</option></select>
                 <select id="bankSort">
                   <option value="pid">按题号</option>
@@ -790,7 +795,7 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=69"></script>
-  <script src="/assets/team_content.js?v=69"></script>
+  <script src="/assets/app.js?v=70"></script>
+  <script src="/assets/team_content.js?v=70"></script>
 </body>
 </html>

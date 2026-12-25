@@ -134,13 +134,13 @@
 - **数据表**：`problem_test_data` 新增 `time_limit_ms`、`memory_limit_mb`、`subtask_id`、`score` 四列，迁移版本 v0.17.1（幂等加列，已有数据保留默认值）。
 - 数据库副本端到端验证 22 项全部通过（固定设置、Markdown 解析不入库、表单建题、测试点单改与一键填充、zip 导出/回导还原配置、推送洛谷固定参数）。
 
-### 🧭 洛谷题库算法分类（v0.18.0）
-- 「🏛️ 团队管理」新增第四栏「🧭 洛谷题库算法分类」：解析洛谷**「入门与面试」题库（B 类，1213 题）**的全部题目，逐题保存洛谷官方难度（0~8）、标签、提交数/通过数/通过率与出题方，并按洛谷已给题目添加的标签归类。
+### 🧭 洛谷题库算法分类（v0.18.0 / v0.18.1）
+- 「🏛️ 团队管理」新增第四栏「🧭 洛谷题库算法分类」：解析洛谷**「入门与面试」（B 类，1213 题）**与**「主题库」（P 类，17286 题）**的全部题目，逐题保存洛谷官方难度（0~8）、标签、提交数/通过数/通过率与出题方，并按洛谷已给题目添加的标签归类。
 - 标签来自洛谷 `/_lfe/tags`（506 个），分为算法（22 个一级大类 + 240 个子算法，与学生端题目分类树一致）、来源、特殊题目、年份、区域等；左侧分类树类似学生页面「题目分类」，点大类可按子树并集去重筛题，也可点「来源 / 特殊题目 / 年份 / 区域」标签页切换。
-- 右侧支持关键词、难度、排序（题号/难度/通过率/提交数）与分页检索；题目行显示官方难度色标、通过率与标签，点标签可直接筛选，点题号跳转洛谷原题。
+- 右侧支持**题库范围切换（全部 B+P / 主题库 P / 入门与面试 B）**、关键词、难度、排序（题号/难度/通过率/提交数）与分页检索；分类树题数与难度分布随范围联动；题目行显示官方难度色标、通过率与标签，点标签可直接筛选，点题号跳转洛谷原题。
 - **按学生推荐题目**：选择学生（按洛谷 uid）+ 难度区间 + 当前标签，自动排除该生已通过（AC 或满分）的题目，按标签命中数、难度贴近度与通过率排序给出推荐理由，为后续精准推题打基础。
-- 同步方式：公开接口无需洛谷登录凭证；一键「同步洛谷题库」分页拉取 25 页（约 1213 题）并幂等 upsert；数据库新增 `luogu_bank_tags`、`luogu_bank_problems`、`luogu_bank_problem_tags`、`luogu_bank_meta`，迁移 `v0.18.0`。
-- 数据库副本端到端验证 25 项全通过（`ALL v0.18.0 E2E CHECKS PASSED`）：全量同步、分类树去重计数、标签/大类子树/难度/关键词筛选、排序、推荐排除已做题、重复同步幂等。
+- 同步方式：公开接口无需洛谷登录凭证；一键「同步洛谷题库」分批限速拉取（每批 6 页、并发 2、批间 0.4s），每批写入 `sync_page_<type>` 检查点，遇洛谷频率保护（429）自动保留进度、稍后再点即可断点续传；数据库新增 `luogu_bank_tags`、`luogu_bank_problems`、`luogu_bank_problem_tags`、`luogu_bank_meta`，迁移 `v0.18.0`。
+- 数据库副本端到端验证 32 项全通过（`ALL v0.18.1 E2E CHECKS PASSED`）：双库同步、分库统计、分类树去重计数、标签/大类子树/难度/关键词筛选、排序、双库推荐排除已做题、重复同步幂等。
 
 ### 👨‍👩‍👧 家长账号与家长中心（v0.13.0）
 - **学生开户**：学生登录后在「信息维护 → 家长账号」里开通家长账号，每个学生**最多 2 个**。填写家长账号（2~30 位、不含空格）、称呼与关系、初始密码（至少 6 位）；家长忘记密码时由学生重置，也可以撤销账号。
@@ -508,7 +508,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 - 测试数据（v0.17.1 支持逐点与 zip）：`GET/POST /api/team-content/problems/{pid}/testdata`（multipart `files`，同名 `.in`/`.out` 自动配对或洛谷规范 zip）、`PUT /api/team-content/problems/{pid}/testdata/batch`（一键填充时限/内存/子任务/分值）、`PUT /api/team-content/problems/{pid}/testdata/{case_id}`（单测试点配置）、`GET /api/team-content/problems/{pid}/testdata/export-zip`（导出洛谷规范 zip 含 `config.yml`）、`DELETE /api/team-content/problems/{pid}/testdata/{case_id}`、`GET /api/team-content/problems/{pid}/testdata/{case_id}/{input|output}`
 - 课程资源：`GET/POST /api/team-content/courses`、`PUT/DELETE /api/team-content/courses/{cid}`、`POST /api/team-content/courses/{cid}/resources`（multipart `kind`/`title`/`description`/`url`/`file`）、`PUT/DELETE /api/team-content/courses/{cid}/resources/{rid}`、`GET /api/team-content/courses/{cid}/resources/{rid}/download`
 - 独立文件资源：`GET/POST /api/team-content/resources`、`PUT/DELETE /api/team-content/resources/{rid}`、`GET /api/team-content/resources/{rid}/download`
-- **洛谷题库算法分类（v0.18.0）**：`GET /api/team-content/luogu-bank/overview`（算法分类树含题数、难度分布、标签分组与同步状态）、`POST /api/team-content/luogu-bank/sync`（全量同步 B 类题库与官方标签）、`GET /api/team-content/luogu-bank/problems?tag_id=&difficulty=&keyword=&sort=&page=&per_page=`（分页检索）、`GET /api/team-content/luogu-bank/recommend?uid=&tag_ids=&min_difficulty=&max_difficulty=&limit=`（按学生已做题与难度/标签推荐）
+- **洛谷题库算法分类（v0.18.0 / v0.18.1）**：`GET /api/team-content/luogu-bank/overview?type=`（算法分类树含题数、难度分布、标签分组与同步状态）、`POST /api/team-content/luogu-bank/sync?types=B,P`（分批限速/断点续传同步 B 与 P 题库及官方标签，429 表示触发频率保护可稍后重试）、`GET /api/team-content/luogu-bank/problems?type=&tag_id=&difficulty=&keyword=&sort=&page=&per_page=`（分页检索）、`GET /api/team-content/luogu-bank/recommend?type=&uid=&tag_ids=&min_difficulty=&max_difficulty=&limit=`（按学生已做题与难度/标签推荐）
 
 **原有接口（均支持 team_id）**
 - `GET /config`、`GET /dashboard`

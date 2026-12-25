@@ -49,6 +49,10 @@ class LuoguAuthError(Exception):
     """登录凭证无效或 CSRF 获取失败。"""
 
 
+class LuoguRateLimitError(Exception):
+    """洛谷触发访问频率保护/验证页，需稍后重试。"""
+
+
 class LuoguClient:
     def __init__(
         self,
@@ -371,14 +375,20 @@ class LuoguClient:
 
         problem_type: B=入门与面试，P=主题库，T=团队题库（需登录凭证）。
         返回 {"problems": {"count": N, "perPage": 50, "result": [...]}, "filter": ...}。
+        遇到频率保护（返回验证页 HTML）时抛 LuoguRateLimitError，由调用方稍后重试。
         """
-        return self._unwrap(
-            await self._get(
-                "/problem/list",
-                lentille=True,
-                params={"type": problem_type, "page": page},
-            )
+        resp = await self._client.get(
+            "/problem/list",
+            params={"type": problem_type, "page": page},
+            headers={"x-lentille-request": "content-only"},
         )
+        resp.raise_for_status()
+        if "json" not in resp.headers.get("content-type", "").lower():
+            raise LuoguRateLimitError("洛谷触发访问频率保护，请稍后再点同步（已同步进度会自动保留）")
+        try:
+            return self._unwrap(resp.json())
+        except ValueError as exc:
+            raise LuoguRateLimitError("洛谷返回非 JSON 响应，请稍后再点同步") from exc
 
     async def get_record_list(
         self,

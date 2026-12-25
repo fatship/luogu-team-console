@@ -1,14 +1,14 @@
-"""洛谷公开题库（入门与面试 B 类）本地缓存、算法分类与推荐服务。
+"""洛谷公开题库（入门与面试 B 类 + 主题库 P 类）本地缓存、算法分类与推荐服务。
 
 数据来源：
 - 标签：洛谷 `/_lfe/tags`（type=2 算法、3 来源、4 年份、5 特殊题目、1 区域、6 其他）
-- 题目：`/problem/list?type=B&page=N`（x-lentille-request: content-only）
+- 题目：`/problem/list?type=B|P&page=N`（x-lentille-request: content-only）
   每题含 pid、name、difficulty(0~8)、tags(官方标签 ID)、fullScore、
   totalSubmit、totalAccepted、flag、provider。
 
 全量同步后，题目与官方标签落在本地数据库，支持：
 1. 按洛谷算法分类树（大类 -> 子算法）浏览与检索题目；
-2. 按难度、来源、年份、特殊题目、关键词筛选；
+2. 按题库范围（全部 / 主题库 P / 入门与面试 B）、难度、来源、年份、特殊题目、关键词筛选；
 3. 按学生已通过题目排除 + 难度区间 + 标签匹配进行题目推荐。
 """
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import math
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,13 +78,69 @@ async def get_meta(session: AsyncSession) -> dict[str, str]:
     return {r.key: r.value for r in rows}
 
 
+async def _upsert_bank_item(
+    session: AsyncSession,
+    ptype: str,
+    it: dict,
+    tag_ids: set[int],
+    existing_problems: dict[str, LuoguBankProblem],
+) -> str:
+    """写入/更新单道题目及其官方标签关联，返回 pid。"""
+    pid = str(it.get("pid") or "").strip()
+    if not pid:
+        return ""
+    provider = it.get("provider") or {}
+    vals = dict(
+        type=ptype,
+        name=str(it.get("name") or ""),
+        difficulty=int(it.get("difficulty") or 0),
+        full_score=int(it.get("fullScore") or 100),
+        total_submit=int(it.get("totalSubmit") or 0),
+        total_accepted=int(it.get("totalAccepted") or 0),
+        flag=int(it.get("flag") or 5),
+        provider_name=str(provider.get("name") or ""),
+        updated_at=_utcnow(),
+    )
+    row = existing_problems.get(pid)
+    if row:
+        for k, v in vals.items():
+            setattr(row, k, v)
+        problem_id = row.id
+    else:
+        row = LuoguBankProblem(pid=pid, **vals)
+        session.add(row)
+        await session.flush()
+        problem_id = row.id
+        existing_problems[pid] = row
+    await session.execute(
+        delete(LuoguBankProblemTag).where(
+            LuoguBankProblemTag.problem_id == problem_id
+        )
+    )
+    for tid in dict.fromkeys(int(x) for x in (it.get("tags") or [])):
+        if tid in tag_ids:
+            session.add(LuoguBankProblemTag(problem_id=problem_id, tag_id=tid))
+    return pid
+
+
 async def sync_bank(
     session: AsyncSession,
     *,
     client: Optional[LuoguClient] = None,
-    problem_type: str = "B",
+    problem_types: Sequence[str] = ("B", "P"),
+    problem_type: Optional[str] = None,
+    force: bool = False,
 ) -> dict[str, Any]:
-    """全量同步洛谷公开题库（默认 B 类「入门与面试」）与官方标签。"""
+    """全量同步洛谷公开题库（默认 B 类入门与面试 + P 类主题库）与官方标签。
+
+    分批限速（每批 6 页、并发 2、批间 0.4s）避免触发洛谷频率保护；
+    每批提交并写入 `sync_page_<type>` 检查点，中断后再次点击同步可从断点续传，
+    force=True 则从第 1 页重新全量同步并清理已下线题目。
+    """
+    from ..luogu.client import LuoguRateLimitError
+
+    types = (problem_type,) if problem_type else tuple(problem_types)
+    meta = await get_meta(session)
     own_client = client is None
     client = client or LuoguClient()
     try:
@@ -115,108 +171,114 @@ async def sync_bank(
                 session.add(existing_tags[tid])
         await session.flush()
 
-        # 2. 分页拉取题目（先取第一页获得总数）
-        first = await client.list_problems_by_type(problem_type, 1)
-        pinfo = first.get("problems") or {}
-        count = int(pinfo.get("count") or 0)
-        per_page = int(pinfo.get("perPage") or 50)
-        total_pages = max(1, math.ceil(count / per_page)) if per_page else 1
-        items: list[dict] = list(pinfo.get("result") or [])
+        sem = asyncio.Semaphore(2)
+        batch_size = 6
+        per_type: dict[str, int] = {}
+        total_pages = 0
+        resumed = False
 
-        sem = asyncio.Semaphore(4)
+        for ptype in types:
+            first = await client.list_problems_by_type(ptype, 1)
+            pinfo = first.get("problems") or {}
+            count = int(pinfo.get("count") or 0)
+            per_page = int(pinfo.get("perPage") or 50)
+            pages = max(1, math.ceil(count / per_page)) if per_page else 1
+            total_pages += pages
+            ckpt_key = f"sync_page_{ptype}"
+            start_page = 1 if force else max(1, int(meta.get(ckpt_key, "0") or 0) + 1)
+            if start_page > 1:
+                resumed = True
+            full_pass = start_page == 1
+            existing_problems = {
+                p.pid: p
+                for p in (
+                    await session.scalars(
+                        select(LuoguBankProblem).where(
+                            LuoguBankProblem.type == ptype
+                        )
+                    )
+                ).all()
+            }
+            seen_pids: set[str] = set()
 
-        async def fetch_page(page: int) -> list[dict]:
-            async with sem:
-                for attempt in range(2):
-                    try:
-                        data = await client.list_problems_by_type(problem_type, page)
-                        return list((data.get("problems") or {}).get("result") or [])
-                    except Exception:
-                        if attempt == 1:
+            async def fetch_page(page: int, _ptype: str = ptype) -> list[dict]:
+                async with sem:
+                    for attempt in range(2):
+                        try:
+                            data = await client.list_problems_by_type(_ptype, page)
+                            return list((data.get("problems") or {}).get("result") or [])
+                        except LuoguRateLimitError:
                             raise
-            return []
+                        except Exception:
+                            if attempt == 1:
+                                raise
+                return []
 
-        if total_pages > 1:
-            parts = await asyncio.gather(
-                *[fetch_page(p) for p in range(2, total_pages + 1)]
-            )
-            for part in parts:
-                items.extend(part)
+            # 第 1 页（已获取），从断点开始时不重复拉取
+            if start_page == 1:
+                for it in (pinfo.get("result") or []):
+                    pid = await _upsert_bank_item(session, ptype, it, tag_ids, existing_problems)
+                    if pid:
+                        seen_pids.add(pid)
+                await _set_meta(session, ckpt_key, "1")
+                await session.commit()
+                meta[ckpt_key] = "1"
 
-        # 3. 题目 upsert（按 pid 去重）
-        by_pid: dict[str, dict] = {}
-        for it in items:
-            pid = str(it.get("pid") or "").strip()
-            if pid:
-                by_pid[pid] = it
-        existing_problems = {
-            p.pid: p
-            for p in (
-                await session.scalars(
-                    select(LuoguBankProblem).where(LuoguBankProblem.type == problem_type)
-                )
-            ).all()
-        }
-        pids = set(by_pid.keys())
-        for pid, p in existing_problems.items():
-            if pid not in pids:
-                await session.execute(
-                    delete(LuoguBankProblemTag).where(
-                        LuoguBankProblemTag.problem_id == p.id
+            for batch_start in range(start_page, pages + 1, batch_size):
+                batch_pages = list(range(batch_start, min(batch_start + batch_size, pages + 1)))
+                parts = await asyncio.gather(*[fetch_page(p) for p in batch_pages])
+                for part in parts:
+                    for it in part:
+                        pid = await _upsert_bank_item(session, ptype, it, tag_ids, existing_problems)
+                        if pid:
+                            seen_pids.add(pid)
+                await _set_meta(session, ckpt_key, str(batch_pages[-1]))
+                await session.commit()
+                meta[ckpt_key] = str(batch_pages[-1])
+                if batch_pages[-1] < pages:
+                    await asyncio.sleep(0.4)
+
+            if full_pass:
+                # 全量走完一遍才清理已下线题目，避免续传时误删
+                for pid, p in list(existing_problems.items()):
+                    if pid not in seen_pids:
+                        await session.execute(
+                            delete(LuoguBankProblemTag).where(
+                                LuoguBankProblemTag.problem_id == p.id
+                            )
+                        )
+                        await session.delete(p)
+            await _set_meta(session, ckpt_key, "0")
+            actual = int(
+                (
+                    await session.scalar(
+                        select(func.count(LuoguBankProblem.id)).where(
+                            LuoguBankProblem.type == ptype
+                        )
                     )
                 )
-                await session.delete(p)
-        await session.flush()
-
-        for pid, it in by_pid.items():
-            provider = it.get("provider") or {}
-            vals = dict(
-                type=problem_type,
-                name=str(it.get("name") or ""),
-                difficulty=int(it.get("difficulty") or 0),
-                full_score=int(it.get("fullScore") or 100),
-                total_submit=int(it.get("totalSubmit") or 0),
-                total_accepted=int(it.get("totalAccepted") or 0),
-                flag=int(it.get("flag") or 5),
-                provider_name=str(provider.get("name") or ""),
-                updated_at=_utcnow(),
+                or 0
             )
-            row = existing_problems.get(pid)
-            if row:
-                for k, v in vals.items():
-                    setattr(row, k, v)
-                problem_id = row.id
-            else:
-                new_row = LuoguBankProblem(pid=pid, **vals)
-                session.add(new_row)
-                await session.flush()
-                problem_id = new_row.id
-                existing_problems[pid] = new_row
-
-            # 4. 重建题目-标签关联
-            await session.execute(
-                delete(LuoguBankProblemTag).where(
-                    LuoguBankProblemTag.problem_id == problem_id
-                )
-            )
-            for tid in dict.fromkeys(int(x) for x in (it.get("tags") or [])):
-                if tid in tag_ids:
-                    session.add(
-                        LuoguBankProblemTag(problem_id=problem_id, tag_id=tid)
-                    )
+            per_type[ptype] = actual
+            await session.commit()
 
         now = _utcnow().isoformat(timespec="seconds")
+        total = sum(per_type.values())
         await _set_meta(session, "last_sync_at", now)
-        await _set_meta(session, "last_sync_count", str(len(by_pid)))
-        await _set_meta(session, "last_sync_type", problem_type)
+        await _set_meta(session, "last_sync_count", str(total))
+        await _set_meta(session, "last_sync_types", ",".join(types))
         await _set_meta(session, "tag_count", str(len(tag_ids)))
+        for ptype, cnt in per_type.items():
+            await _set_meta(session, f"count_{ptype}", str(cnt))
         await session.commit()
         return {
             "ok": True,
-            "problem_type": problem_type,
-            "total": len(by_pid),
+            "problem_types": list(types),
+            "per_type": per_type,
+            "total": total,
             "pages": total_pages,
             "tag_count": len(tag_ids),
+            "resumed": resumed,
             "synced_at": now,
         }
     finally:
@@ -224,13 +286,15 @@ async def sync_bank(
             await client.close()
 
 
-async def tag_counts(session: AsyncSession) -> dict[int, int]:
-    rows = (
-        await session.execute(
-            select(LuoguBankProblemTag.tag_id, func.count())
-            .group_by(LuoguBankProblemTag.tag_id)
-        )
-    ).all()
+async def tag_counts(
+    session: AsyncSession, bank_type: Optional[str] = None
+) -> dict[int, int]:
+    stmt = select(LuoguBankProblemTag.tag_id, func.count()).join(
+        LuoguBankProblem, LuoguBankProblemTag.problem_id == LuoguBankProblem.id
+    )
+    if bank_type:
+        stmt = stmt.where(LuoguBankProblem.type == bank_type)
+    rows = (await session.execute(stmt.group_by(LuoguBankProblemTag.tag_id))).all()
     return {int(tid): int(c) for tid, c in rows}
 
 
@@ -257,19 +321,27 @@ async def _descendant_ids(session: AsyncSession, root_id: int) -> list[int]:
     return out
 
 
-async def overview(session: AsyncSession) -> dict[str, Any]:
-    """算法分类树（含题数）、难度分布、其他标签分组与同步状态。"""
+async def overview(
+    session: AsyncSession, bank_type: Optional[str] = None
+) -> dict[str, Any]:
+    """算法分类树（含题数）、难度分布、其他标签分组与同步状态。
+
+    bank_type: None/""=全部已同步题库，B=入门与面试，P=主题库。
+    """
+    bt = bank_type or None
+    base_stmt = select(LuoguBankProblem)
+    if bt:
+        base_stmt = base_stmt.where(LuoguBankProblem.type == bt)
     total = int(
-        (await session.scalar(select(func.count(LuoguBankProblem.id)))) or 0
+        (await session.scalar(select(func.count()).select_from(base_stmt.subquery())))
+        or 0
     )
-    diffs = (
-        await session.execute(
-            select(LuoguBankProblem.difficulty, func.count())
-            .group_by(LuoguBankProblem.difficulty)
-        )
-    ).all()
+    diff_stmt = select(LuoguBankProblem.difficulty, func.count())
+    if bt:
+        diff_stmt = diff_stmt.where(LuoguBankProblem.type == bt)
+    diffs = (await session.execute(diff_stmt.group_by(LuoguBankProblem.difficulty))).all()
     diff_dist = {int(d): int(c) for d, c in diffs}
-    counts = await tag_counts(session)
+    counts = await tag_counts(session, bt)
     tag_rows = (await session.scalars(select(LuoguBankTag))).all()
     tag_map = {t.id: t for t in tag_rows}
 
@@ -283,15 +355,12 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
             cid = int(ch["id"])
             children.append({"id": cid, "name": ch["name"], "count": counts.get(cid, 0)})
         subtree_ids = await _descendant_ids(session, rid)
-        sub_total = int(
-            (
-                await session.scalar(
-                    select(func.count(func.distinct(LuoguBankProblemTag.problem_id)))
-                    .where(LuoguBankProblemTag.tag_id.in_(subtree_ids))
-                )
-            )
-            or 0
-        )
+        sub_stmt = select(func.count(func.distinct(LuoguBankProblemTag.problem_id))).join(
+            LuoguBankProblem, LuoguBankProblemTag.problem_id == LuoguBankProblem.id
+        ).where(LuoguBankProblemTag.tag_id.in_(subtree_ids))
+        if bt:
+            sub_stmt = sub_stmt.where(LuoguBankProblem.type == bt)
+        sub_total = int((await session.scalar(sub_stmt)) or 0)
         tree.append(
             {
                 "id": rid,
@@ -329,9 +398,20 @@ async def overview(session: AsyncSession) -> dict[str, Any]:
         if t:
             type_counts[int(t.type)] = type_counts.get(int(t.type), 0) + 1
 
+    bank_type_counts = {
+        r[0]: int(r[1])
+        for r in (
+            await session.execute(
+                select(LuoguBankProblem.type, func.count())
+                .group_by(LuoguBankProblem.type)
+            )
+        ).all()
+    }
     return {
         "ok": True,
         "total": total,
+        "bank_type": bt or "",
+        "bank_type_counts": bank_type_counts,
         "meta": await get_meta(session),
         "difficulties": DIFFICULTY_LEGEND,
         "difficulty_distribution": diff_dist,
@@ -356,16 +436,19 @@ async def query_problems(
     session: AsyncSession,
     *,
     tag_id: Optional[int] = None,
+    bank_type: Optional[str] = None,
     difficulty: Optional[str | list[int]] = None,
     keyword: str = "",
     page: int = 1,
     per_page: int = 30,
     sort: str = "pid",
 ) -> dict[str, Any]:
-    """按标签（含大类子树）/难度/关键词分页检索 B 类题目。"""
+    """按题库范围/标签（含大类子树）/难度/关键词分页检索题目。"""
     page = max(1, int(page or 1))
     per_page = max(5, min(100, int(per_page or 30)))
     stmt = select(LuoguBankProblem)
+    if bank_type:
+        stmt = stmt.where(LuoguBankProblem.type == bank_type)
     if tag_id:
         ids = await _descendant_ids(session, int(tag_id))
         stmt = stmt.where(
@@ -429,6 +512,7 @@ async def query_problems(
             {
                 "id": r.id,
                 "pid": r.pid,
+                "type": r.type,
                 "title": r.name,
                 "difficulty": r.difficulty,
                 "difficulty_name": d["name"],
@@ -456,13 +540,14 @@ async def recommend_problems(
     session: AsyncSession,
     *,
     luogu_uid: Optional[int] = None,
+    bank_type: Optional[str] = None,
     tag_ids: Optional[str | list[int]] = None,
     min_difficulty: Optional[int] = None,
     max_difficulty: Optional[int] = None,
     limit: int = 20,
     exclude_solved: bool = True,
 ) -> dict[str, Any]:
-    """按学生已做题、目标难度区间与标签匹配推荐 B 类题目。
+    """按学生已做题、目标难度区间与标签匹配推荐公开题库题目。
 
     排序思路：优先标签命中数、其次难度贴近目标、再参考通过率（可解性）。
     """
@@ -488,6 +573,8 @@ async def recommend_problems(
             )
 
     stmt = select(LuoguBankProblem)
+    if bank_type:
+        stmt = stmt.where(LuoguBankProblem.type == bank_type)
     if min_difficulty is not None:
         stmt = stmt.where(LuoguBankProblem.difficulty >= int(min_difficulty))
     if max_difficulty is not None:
@@ -544,6 +631,7 @@ async def recommend_problems(
         scored.append(
             {
                 "pid": r.pid,
+                "type": r.type,
                 "title": r.name,
                 "difficulty": r.difficulty,
                 "difficulty_name": d["name"],

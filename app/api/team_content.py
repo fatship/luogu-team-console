@@ -1113,16 +1113,31 @@ async def download_standalone(
 # ---------- v0.18.0：洛谷题库算法分类（入门与面试 B 类） ----------
 
 @router.get("/luogu-bank/overview")
-async def bank_overview(session: AsyncSession = Depends(get_session)) -> dict:
-    """算法分类树（含题数）、难度分布、其他标签页与同步状态。"""
-    return await bank_service.overview(session)
+async def bank_overview(
+    type: Optional[str] = None,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """算法分类树（含题数）、难度分布、其他标签页与同步状态。
+
+    type: B=入门与面试，P=主题库，留空=全部。
+    """
+    return await bank_service.overview(session, bank_type=type)
 
 
 @router.post("/luogu-bank/sync")
-async def bank_sync(session: AsyncSession = Depends(get_session)) -> dict:
-    """从洛谷全量同步「入门与面试」题库及官方标签（公开接口，无需登录凭证）。"""
+async def bank_sync(
+    types: str = "B,P",
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """从洛谷全量同步「入门与面试」与「主题库」题目及官方标签（公开接口，无需登录凭证）。"""
+    from ..luogu.client import LuoguRateLimitError
     try:
-        return await bank_service.sync_bank(session)
+        selected = [t.strip().upper() for t in types.split(",") if t.strip().upper() in ("B", "P")]
+        return await bank_service.sync_bank(
+            session, problem_types=tuple(selected or ("B", "P"))
+        )
+    except LuoguRateLimitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"同步洛谷题库失败：{exc}")
 
@@ -1130,6 +1145,7 @@ async def bank_sync(session: AsyncSession = Depends(get_session)) -> dict:
 @router.get("/luogu-bank/problems")
 async def bank_problems(
     tag_id: Optional[int] = None,
+    type: Optional[str] = None,
     difficulty: Optional[str] = None,
     keyword: str = "",
     page: int = 1,
@@ -1137,10 +1153,11 @@ async def bank_problems(
     sort: str = "pid",
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """按分类/难度/关键词分页检索题目。"""
+    """按题库范围/分类/难度/关键词分页检索题目。"""
     return await bank_service.query_problems(
         session,
         tag_id=tag_id,
+        bank_type=type,
         difficulty=difficulty,
         keyword=keyword,
         page=page,
@@ -1152,6 +1169,7 @@ async def bank_problems(
 @router.get("/luogu-bank/recommend")
 async def bank_recommend(
     uid: Optional[int] = None,
+    type: Optional[str] = None,
     tag_ids: Optional[str] = None,
     min_difficulty: Optional[int] = None,
     max_difficulty: Optional[int] = None,
@@ -1162,6 +1180,7 @@ async def bank_recommend(
     return await bank_service.recommend_problems(
         session,
         luogu_uid=uid,
+        bank_type=type,
         tag_ids=tag_ids,
         min_difficulty=min_difficulty,
         max_difficulty=max_difficulty,

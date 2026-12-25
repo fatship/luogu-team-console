@@ -622,7 +622,9 @@ function tcBankCatName() {
 }
 
 async function tcBankLoadOverview() {
-  const data = await api("/team-content/luogu-bank/overview");
+  const btype = $("#bankType").value;
+  const qs = btype ? "?type=" + encodeURIComponent(btype) : "";
+  const data = await api("/team-content/luogu-bank/overview" + qs);
   if (!data.ok) {
     $("#bankMeta").textContent = data.message || "题库分类加载失败";
     return;
@@ -630,8 +632,10 @@ async function tcBankLoadOverview() {
   _bankOverview = data;
   $("#bankSummary").textContent = `共 ${data.total} 道`;
   const meta = data.meta || {};
+  const bc = data.bank_type_counts || {};
+  const scope = btype === "P" ? "主题库（P）" : btype === "B" ? "入门与面试（B）" : "入门与面试（B）+ 主题库（P）";
   $("#bankMeta").textContent = meta.last_sync_at
-    ? `数据源：洛谷「入门与面试」B 类题库 · 最近同步 ${String(meta.last_sync_at).replace("T", " ")}（${meta.last_sync_count || data.total} 题 / ${meta.tag_count || 0} 个官方标签）`
+    ? `数据源：洛谷 ${scope} · 最近同步 ${String(meta.last_sync_at).replace("T", " ")}（主题库 P ${bc.P || meta.count_P || 0} 题 / 入门与面试 B ${bc.B || meta.count_B || 0} 题 / ${meta.tag_count || 0} 个官方标签）`
     : "尚未同步洛谷题库，点「同步洛谷题库」拉取全部题目与官方标签。";
 
   const dist = data.difficulty_distribution || {};
@@ -702,6 +706,7 @@ function tcBankRenderCats() {
 
 function tcBankFilters() {
   return {
+    type: $("#bankType").value,
     tag_id: _bankTagId,
     difficulty: $("#bankDifficulty").value,
     keyword: $("#bankKeyword").value.trim(),
@@ -712,6 +717,7 @@ function tcBankFilters() {
 async function tcBankLoadProblems(page = 1) {
   const f = tcBankFilters();
   const qs = new URLSearchParams({ page: String(page), per_page: "30", sort: f.sort });
+  if (f.type) qs.set("type", f.type);
   if (f.tag_id) qs.set("tag_id", String(f.tag_id));
   if (f.difficulty) qs.set("difficulty", f.difficulty);
   if (f.keyword) qs.set("keyword", f.keyword);
@@ -774,10 +780,10 @@ async function tcBankSync() {
   const btn = $("#bankSyncBtn");
   btn.disabled = true;
   const old = btn.textContent;
-  btn.textContent = "⏳ 同步中…";
+  btn.textContent = "⏳ 同步中（约 1 分钟）…";
   try {
     const data = await api("/team-content/luogu-bank/sync", { method: "POST" });
-    toast(data.ok ? `已同步 ${data.total} 道题目、${data.tag_count} 个官方标签` : (data.message || "同步失败"));
+    toast(data.ok ? `已同步 ${data.total} 道题（主题库 P ${data.per_type?.P || 0} / 入门与面试 B ${data.per_type?.B || 0}）、${data.tag_count} 个官方标签` : (data.message || "同步失败"));
     if (data.ok) await tcBankLoadOverview();
   } finally {
     btn.disabled = false;
@@ -787,6 +793,8 @@ async function tcBankSync() {
 
 async function tcBankRecommend() {
   const qs = new URLSearchParams({ limit: "20" });
+  const btype = $("#bankType").value;
+  if (btype) qs.set("type", btype);
   const uid = $("#bankRecStudent").value;
   if (uid) qs.set("uid", uid);
   if (_bankTagId) qs.set("tag_ids", String(_bankTagId));
@@ -852,6 +860,7 @@ function bindTeamContent() {
   }));
   tcBind("bankSyncBtn", "click", tcBankSync);
   tcBind("bankRefreshBtn", "click", tcBankLoadOverview);
+  tcBind("bankType", "change", tcBankLoadOverview);
   tcBind("bankSearchBtn", "click", () => tcBankLoadProblems(1));
   tcBind("bankResetBtn", "click", () => {
     _bankTagId = null;
