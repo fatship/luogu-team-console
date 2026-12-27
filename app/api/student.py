@@ -693,6 +693,19 @@ def _award_dict(a: Award) -> dict:
         "custom_name": a.custom_name,
         "custom_award": a.custom_award,
         "award_label": a.award_label,
+        # v0.19.0：荣誉证书画廊共用的分类与评级展示字段
+        "activity_label": (
+            a.custom_name
+            if a.activity == award_service.OTHER_KEY and a.custom_name
+            else award_service.activity_label(a.activity)
+        ),
+        "category_key": award_service.certificate_category(
+            activity=a.activity, level=a.level
+        )[0],
+        "category_label": award_service.certificate_category(
+            activity=a.activity, level=a.level
+        )[1],
+        "rating_label": award_service.rating_label(a.level, a.stars),
         "level": a.level,
         "stars": a.stars,
         "claimed_level": a.claimed_level,

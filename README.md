@@ -146,6 +146,12 @@
 - 排查「周五训练团队」签到发现：`ensure_checkins` 原只在「开启签到」时执行一次，**签到开启后才加入兴趣组的成员**在签到矩阵中缺行（教师端打开明细也看不到）。现于教师端活动明细与学生端待签到接口调用时幂等补齐该成员的 `pending` 行，重复调用不会产生重复记录；学生端签到与家长请假原本已支持无行时补建。
 - 排查同时确认：郑书晔（`zsy_140411` / uid 1500808 / student_id 41）账号、兴趣组成员、签到矩阵三处 uid 完全对应，教师端明细与学生端接口均能返回该活动；账号无登录会话时不会触发自动签到弹窗，属「未登录/未签到」而非账号映射错误。
 
+### 🏅 已通过证书分类展示与荣誉画廊（v0.19.0）
+- **教师端「竞赛奖项审批」新增「已通过证书 · 分类展示」**：只呈现 `status=approved` 且已上传证书照片的奖项，按**竞赛活动 / 奖牌等级 / 班级**三种维度分组，支持等级筛选、按学生姓名或奖项名搜索，点击缩略图放大查看原图。按竞赛活动时沿用 CCF 官方竞赛体系顺序，「其他竞赛」合并为一类；卡片显示学生、班级、奖项、奖牌星级、获奖日期与审核人。
+- **学生端「成果呈现」新增「我的荣誉证书」**：自己的已通过证书按同样的竞赛活动分类陈列成荣誉画廊，顶部荣誉条展示累计证书数、最高荣誉与覆盖竞赛类别；成果墙时间线卡片内也直接显示证书缩略图，点击放大。未通过/待审批的证书不会出现在画廊。
+- 分类口径统一放在 `app/services/awards.py` 的 `certificate_category()`（教师端与学生端共用）；成果仍按洛谷 uid 归并，跨团队档案不会重复计数。本次为纯展示功能，无表结构变更。
+- 新增接口：`GET /api/awards/certificates?group_by=activity|level|class&level=&keyword=`（返回分组、等级计数、学生数、证书卡片）；`/api/student/awards` 的条目补充 `activity_label`、`category_key`、`category_label`、`rating_label` 字段。
+
 ### 👨‍👩‍👧 家长账号与家长中心（v0.13.0）
 - **学生开户**：学生登录后在「信息维护 → 家长账号」里开通家长账号，每个学生**最多 2 个**。填写家长账号（2~30 位、不含空格）、称呼与关系、初始密码（至少 6 位）；家长忘记密码时由学生重置，也可以撤销账号。
 - **家长登录**：登录页 `/login` 有「学生家长登录」「管理员登录」两个并立选项；「学生家长登录」下是学生/家长共用表单，填好账号密码后点横向并排的「进入学生中心」或「进入家长中心」；`/parent/login` 直达同一页面，管理员为 `/admin/login`。家长会话用独立 Cookie `parent_session`，与管理员、学生会话互不通用。
@@ -512,6 +518,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 - 测试数据（v0.17.1 支持逐点与 zip）：`GET/POST /api/team-content/problems/{pid}/testdata`（multipart `files`，同名 `.in`/`.out` 自动配对或洛谷规范 zip）、`PUT /api/team-content/problems/{pid}/testdata/batch`（一键填充时限/内存/子任务/分值）、`PUT /api/team-content/problems/{pid}/testdata/{case_id}`（单测试点配置）、`GET /api/team-content/problems/{pid}/testdata/export-zip`（导出洛谷规范 zip 含 `config.yml`）、`DELETE /api/team-content/problems/{pid}/testdata/{case_id}`、`GET /api/team-content/problems/{pid}/testdata/{case_id}/{input|output}`
 - 课程资源：`GET/POST /api/team-content/courses`、`PUT/DELETE /api/team-content/courses/{cid}`、`POST /api/team-content/courses/{cid}/resources`（multipart `kind`/`title`/`description`/`url`/`file`）、`PUT/DELETE /api/team-content/courses/{cid}/resources/{rid}`、`GET /api/team-content/courses/{cid}/resources/{rid}/download`
 - 独立文件资源：`GET/POST /api/team-content/resources`、`PUT/DELETE /api/team-content/resources/{rid}`、`GET /api/team-content/resources/{rid}/download`
+- **已通过证书分类展示（v0.19.0）**：`GET /api/awards/certificates?group_by=activity|level|class&level=&keyword=`（按分类返回已通过审核且带证书的奖项，含每组卡片、等级计数与学生数；均支持 team_id）
 - **洛谷题库算法分类（v0.18.0 / v0.18.1）**：`GET /api/team-content/luogu-bank/overview?type=`（算法分类树含题数、难度分布、标签分组与同步状态）、`POST /api/team-content/luogu-bank/sync?types=B,P`（分批限速/断点续传同步 B 与 P 题库及官方标签，429 表示触发频率保护可稍后重试）、`GET /api/team-content/luogu-bank/problems?type=&tag_id=&difficulty=&keyword=&sort=&page=&per_page=`（分页检索）、`GET /api/team-content/luogu-bank/recommend?type=&uid=&tag_ids=&min_difficulty=&max_difficulty=&limit=`（按学生已做题与难度/标签推荐）
 
 **原有接口（均支持 team_id）**

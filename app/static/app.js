@@ -2235,6 +2235,7 @@ const MEDAL_EMOJI = { diamond: "💎", gold: "🥇", silver: "🥈", bronze: "�
 const AWARD_STATUS = { pending: "待审批", approved: "已通过", rejected: "已驳回" };
 let _awards = [];
 let _reviewAwardId = null;
+let _certGallery = null;
 
 function medalTag(level, stars) {
   const starText = stars ? " " + "★".repeat(Math.max(1, Math.min(3, Number(stars)))) : "";
@@ -2249,7 +2250,62 @@ function awardName(a) {
   return esc(a.award_label || a.custom_award || "—");
 }
 
+// ---------- 已通过证书分类展示（v0.19.0） ----------
+async function loadCertGallery() {
+  const box = $("#certGallery");
+  if (!box) return;
+  const groupBy = $("#certGroupBy").value;
+  const level = $("#certLevelFilter").value;
+  const keyword = $("#certKeyword").value.trim();
+  const data = await api(
+    `/awards/certificates?group_by=${encodeURIComponent(groupBy)}`
+    + `&level=${encodeURIComponent(level)}&keyword=${encodeURIComponent(keyword)}`
+  );
+  if (!data || data.ok === false || !Array.isArray(data.groups)) {
+    box.innerHTML = `<div class="hint">证书加载失败：${esc((data && data.message) || "未知错误")}</div>`;
+    return;
+  }
+  _certGallery = data;
+  const sel = $("#certLevelFilter");
+  const keep = sel.value;
+  sel.innerHTML = `<option value="">全部等级</option>` + (data.levels || [])
+    .map(x => `<option value="${esc(x.key)}">${esc(x.label)}（${Number(x.count) || 0}）</option>`).join("");
+  sel.value = keep;
+  $("#certGallerySummary").textContent =
+    `${data.total} 张证书 · ${data.students} 名学生 · ${(data.groups || []).length} 个分类`;
+  if (!data.groups.length) {
+    box.innerHTML = `<div class="hint">当前条件下没有已通过审核的证书。学生提交证书并由管理员审批通过后，会按分类出现在这里。</div>`;
+    return;
+  }
+  box.innerHTML = data.groups.map(g => `
+    <div class="cert-group">
+      <div class="cert-group-head">
+        <b>${esc(g.label)}</b><span class="tag info">${Number(g.count) || 0} 张</span>
+      </div>
+      <div class="cert-grid">${(g.items || []).map(certCard).join("")}</div>
+    </div>`).join("");
+}
+
+function certCard(d) {
+  const url = d.certificate || "";
+  const name = d.student_name || d.luogu_name || "—";
+  const sub = [d.student_grade, d.student_class, d.award_date].filter(Boolean).join(" · ");
+  return `<div class="cert-card">
+    <div class="cert-thumb-wrap" data-cert-url="${esc(url)}" title="点击放大查看证书">
+      <img class="cert-thumb" src="${esc(url)}" loading="lazy" alt="${esc(name)} 的证书" />
+      <span class="cert-zoom">放大查看</span>
+    </div>
+    <div class="cert-card-body">
+      <div class="cert-card-title">${esc(name)} ${medalTag(d.level, d.stars)}</div>
+      <div class="cert-card-award">${awardName(d)}</div>
+      <div class="sub">${esc(sub || "日期未填")}</div>
+      <a class="cert-original" href="${esc(url)}" target="_blank" rel="noopener">查看原图 ↗</a>
+    </div>
+  </div>`;
+}
+
 async function loadAwardsPage() {
+  loadCertGallery();
   const status = $("#awardStatusFilter").value;
   const list = await api(`/awards?status=${encodeURIComponent(status)}`);
   _awards = Array.isArray(list) ? list : [];
@@ -2411,6 +2467,15 @@ function bindCommon() {
   $("#refreshScoreboard").addEventListener("click", loadScoreboardPage);
   $("#awardStatusFilter").addEventListener("change", loadAwardsPage);
   $("#refreshAwards").addEventListener("click", loadAwardsPage);
+  $("#certGroupBy").addEventListener("change", loadCertGallery);
+  $("#certLevelFilter").addEventListener("change", loadCertGallery);
+  $("#refreshCertGallery").addEventListener("click", loadCertGallery);
+  $("#certKeyword").addEventListener("keydown", (e) => { if (e.key === "Enter") loadCertGallery(); });
+  $("#certKeyword").addEventListener("change", loadCertGallery);
+  $("#certGallery").addEventListener("click", (e) => {
+    const t = e.target.closest("[data-cert-url]");
+    if (t) openImageLightbox(t.getAttribute("data-cert-url"));
+  });
   $("#cancelAwardReview").addEventListener("click", closeAwardReview);
   $("#awardCertImg").addEventListener("click", () => openImageLightbox($("#awardCertImg").getAttribute("src")));
   $("#imageLightbox").addEventListener("click", closeImageLightbox);

@@ -226,3 +226,55 @@ def award_label(activity: str, award_key: str) -> str:
         if award["key"] == award_key:
             return award["label"]
     return award_key
+
+
+# ---------- 证书分类展示（v0.19.0） ----------
+# 管理端证书墙与学生端荣誉证书画廊共用同一套分类口径。
+CATEGORY_ACTIVITY = "activity"
+CATEGORY_LEVEL = "level"
+CATEGORY_CLASS = "class"
+CATEGORY_KEYS = (CATEGORY_ACTIVITY, CATEGORY_LEVEL, CATEGORY_CLASS)
+CATEGORY_LABELS = {
+    CATEGORY_ACTIVITY: "竞赛活动",
+    CATEGORY_LEVEL: "奖牌等级",
+    CATEGORY_CLASS: "班级",
+}
+ACTIVITY_ORDER = {c["key"]: i for i, c in enumerate(COMPETITIONS)}
+
+
+def certificate_category(
+    *,
+    activity: str = "",
+    level: str = "",
+    class_name: str = "",
+    group_by: str = CATEGORY_ACTIVITY,
+) -> tuple[str, str]:
+    """返回证书所属分类的 (key, 展示名)。
+
+    按竞赛活动时以官方活动体系为准，「其他竞赛」统一归为一类（学生自填的
+    竞赛名放在卡片副标题里，不再拆成零散分组）；按奖牌等级 / 班级时直接取值。
+    """
+    if group_by == CATEGORY_LEVEL:
+        return level or "unknown", LEVEL_LABEL.get(level, "未定级")
+    if group_by == CATEGORY_CLASS:
+        name = (class_name or "").strip() or "待确定"
+        return name, name
+    comp = COMPETITION_MAP.get(activity or "")
+    if comp:
+        return comp["key"], comp["label"]
+    return OTHER_KEY, COMPETITION_MAP[OTHER_KEY]["label"]
+
+
+def category_sort_key(key: str, group_by: str) -> tuple[int, str]:
+    if group_by == CATEGORY_ACTIVITY:
+        return (ACTIVITY_ORDER.get(key, 999), key)
+    if group_by == CATEGORY_LEVEL:
+        try:
+            return (LEVELS.index(key), key)
+        except ValueError:
+            return (999, key)
+    # 班级：数字班在前，其余按名称
+    import re
+
+    m = re.match(r"^(\d+)", key)
+    return (int(m.group(1)) if m else 9999, key)

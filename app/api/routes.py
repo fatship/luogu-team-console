@@ -2066,6 +2066,7 @@ AWARD_CERT_URL_PREFIX = "/assets/"
 def _award_admin_dict(award: Award, student: Student, team: Team) -> dict:
     return {
         "id": award.id,
+        "luogu_uid": int(award.luogu_uid or 0),
         "student_id": award.student_id,
         "title": award.title,
         "activity": award.activity,
@@ -2135,6 +2136,120 @@ async def list_awards(
     order = {"pending": 0, "rejected": 1, "approved": 2}
     rows = sorted(rows, key=lambda r: (order.get(r[0].status, 9), -r[0].id))
     return [_award_admin_dict(a, s, t) for a, s, t in rows]
+
+
+@router.get("/awards/certificates")
+async def approved_certificates(
+    group_by: str = award_service.CATEGORY_ACTIVITY,
+    level: Optional[str] = None,
+    keyword: str = "",
+    team_id: Optional[int] = None,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """已通过审核的证书分类展示（管理端证书墙）。
+
+    仅返回 status=approved 且带证书图片的奖项；支持按竞赛活动 / 奖牌等级 /
+    班级分组，可按等级筛选、按学生或奖项名搜索。成果属于「人」，因此仍按
+    当前团队在队学生的 uid 归并，跨团队档案不会重复出现。
+    """
+    if group_by not in award_service.CATEGORY_KEYS:
+        group_by = award_service.CATEGORY_ACTIVITY
+    team = await _get_team(session, team_id)
+    students = (
+        await session.scalars(
+            select(Student).where(
+                Student.team_id == team.id,
+                Student.left_team.is_(False),
+                Student.graduated.is_(False),
+            )
+        )
+    ).all()
+    rep: dict[int, Student] = {}
+    for s in students:
+        rep.setdefault(int(s.luogu_uid or 0), s)
+    uids = [u for u in rep if u]
+    empty = {
+        "ok": True, "total": 0, "students": 0, "group_by": group_by,
+        "level": level or "", "keyword": keyword, "groups": [],
+        "levels": [
+            {"key": lv, "label": award_service.LEVEL_LABEL[lv], "count": 0}
+            for lv in award_service.LEVELS
+        ],
+        "categories": [
+            {"key": k, "label": award_service.CATEGORY_LABELS[k]}
+            for k in award_service.CATEGORY_KEYS
+        ],
+    }
+    if not uids:
+        return empty
+    rows = (
+        await session.scalars(
+            select(Award).where(
+                Award.luogu_uid.in_(uids),
+                Award.status == Award.STATUS_APPROVED,
+                Award.certificate != "",
+            )
+        )
+    ).all()
+    rows = [a for a in rows if (a.certificate or "").strip()]
+    empty["levels"] = [
+        {"key": lv, "label": award_service.LEVEL_LABEL[lv],
+         "count": sum(1 for a in rows if a.level == lv)}
+        for lv in award_service.LEVELS
+    ]
+    if level in award_service.LEVELS:
+        rows = [a for a in rows if a.level == level]
+    else:
+        level = None
+    kw = (keyword or "").strip().lower()
+    items: list[dict] = []
+    for a in rows:
+        s = rep.get(int(a.luogu_uid or 0))
+        if s is None:
+            continue
+        d = _award_admin_dict(a, s, team)
+        if kw and kw not in " ".join(
+            [d["student_name"], d["luogu_name"], d["award_label"],
+             d["activity_label"], d["student_class"]]
+        ).lower():
+            continue
+        key, label = award_service.certificate_category(
+            activity=a.activity, level=a.level,
+            class_name=s.class_name, group_by=group_by,
+        )
+        d["category_key"] = key
+        d["category_label"] = label
+        items.append(d)
+
+    def _sort_key(d: dict):
+        try:
+            dt = int((d.get("award_date") or "").replace("-", "") or 0)
+        except ValueError:
+            dt = 0
+        return (
+            -award_service.level_rank(d["level"], d["stars"]),
+            -dt,
+            d.get("student_name") or "",
+        )
+
+    items.sort(key=_sort_key)
+    buckets: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for d in items:
+        buckets[(d["category_key"], d["category_label"])].append(d)
+    groups = [
+        {"key": k, "label": label, "count": len(its), "items": its}
+        for (k, label), its in sorted(
+            buckets.items(),
+            key=lambda kv: award_service.category_sort_key(kv[0][0], group_by),
+        )
+    ]
+    return {
+        **empty,
+        "total": len(items),
+        "students": len({d["luogu_uid"] for d in items}),
+        "level": level or "",
+        "groups": groups,
+    }
 
 
 @router.post("/awards/{award_id}/review", response_model=MessageOut)

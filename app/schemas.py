@@ -311,6 +311,7 @@ class AwardOut(BaseModel):
     student_class: str = ""
     luogu_name: str = ""
     team_id: int = 0
+    luogu_uid: int = 0
 
 
 class AwardReviewIn(BaseModel):

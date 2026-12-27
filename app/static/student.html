@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=65" />
+  <link rel="stylesheet" href="/assets/styles.css?v=72" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -300,6 +300,23 @@
           <div class="hint">从已认证证书与洛谷公开赛成绩中，按奖牌等级与星级自动选出最好的三次；不足三项时其余位置空置。</div>
         </section>
       </section>
+      <section class="panel honor-cert-panel">
+        <h2>我的荣誉证书 <span class="hint-inline" id="honorCertSummary"></span></h2>
+        <div class="hint">通过老师审核的证书会按竞赛活动归入你的荣誉档案，只有已通过的证书才会在这里展示。点击证书可放大查看。</div>
+        <div class="cert-honor-note hidden" id="honorCertNote"></div>
+        <div class="filter-row">
+          <label>等级：</label>
+          <select id="honorCertLevel">
+            <option value="">全部等级</option>
+            <option value="diamond">💎 钻石</option>
+            <option value="gold">🥇 金牌</option>
+            <option value="silver">🥈 银牌</option>
+            <option value="bronze">🥉 铜牌</option>
+            <option value="iron">⚙️ 铁牌</option>
+          </select>
+        </div>
+        <div id="honorCertGallery" class="cert-gallery"></div>
+      </section>
       <section class="panel award-wall-panel">
         <h2>成果墙 <span class="hint-inline" id="awardWallSummary"></span></h2>
         <div class="hint">从左上角的「起点」出发，逐行左右折返、按时间从早到晚一路走到「现在」——这是你一步步走来的成长轨迹。</div>
@@ -341,7 +358,13 @@
     </div>
   </div>
 
+  <!-- 荣誉证书放大预览 -->
+  <div id="studentImageLightbox" class="student-image-lightbox hidden" title="点击关闭">
+    <button type="button" id="studentLightboxClose" aria-label="关闭">×</button>
+    <img id="studentLightboxImg" alt="荣誉证书大图" />
+  </div>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=65"></script>
+  <script src="/assets/student.js?v=72"></script>
 </body>
 </html>

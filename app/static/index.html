@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>信息学教练工作台 · 洛谷</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=71" />
+  <link rel="stylesheet" href="/assets/styles.css?v=72" />
 </head>
 <body>
   <header class="topbar">
@@ -504,6 +504,23 @@
         </div>
         <div class="hint">CCF 官方竞赛由学生下拉选择活动与奖项，系统按统一标准自动评级（显示在「申报评级」列）；其他竞赛需学生自填名称与奖项，由管理员审批时定级。<b>CSP-J / CSP-S 只认可第二轮（上机认证）成绩，第一轮成绩不作为收集参考</b>，审批时须核对证书轮次并勾选确认。审批可修正奖牌与星级，只有通过审批的奖项才会在学生端荣誉角落与成果墙展示；驳回后学生可修改并重新提交。</div>
       </section>
+      <section class="panel cert-gallery-panel">
+        <h2>已通过证书 · 分类展示 <span class="hint-inline" id="certGallerySummary"></span></h2>
+        <div class="filter-row">
+          <label>分类方式：</label>
+          <select id="certGroupBy">
+            <option value="activity">按竞赛活动</option>
+            <option value="level">按奖牌等级</option>
+            <option value="class">按班级</option>
+          </select>
+          <label>等级：</label>
+          <select id="certLevelFilter"><option value="">全部等级</option></select>
+          <input id="certKeyword" type="search" placeholder="搜索学生 / 奖项" />
+          <button class="mini" id="refreshCertGallery">刷新</button>
+        </div>
+        <div class="hint">只展示<b>已通过审核且已上传证书照片</b>的奖项。按竞赛活动归类沿用 CCF 官方竞赛体系，「其他竞赛」合并为一类；点击缩略图可放大查看。</div>
+        <div id="certGallery" class="cert-gallery"></div>
+      </section>
     </section>
 
     <!-- ========== 内容评分排名 ========== -->
@@ -795,7 +812,7 @@
   </footer>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/app.js?v=71"></script>
-  <script src="/assets/team_content.js?v=71"></script>
+  <script src="/assets/app.js?v=72"></script>
+  <script src="/assets/team_content.js?v=72"></script>
 </body>
 </html>

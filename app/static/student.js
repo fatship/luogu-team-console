@@ -625,7 +625,7 @@ function rebuildSnakeWall() {
                   <span class="timeline-points">+${a.points}</span>
                 </div>
                 ${a.detail ? `<div class="sub">${esc(a.detail)}</div>` : ""}
-                ${a.certificate ? `<a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看证书</a>` : ""}
+                ${a.certificate ? `<img class="cert-inline-thumb" src="${esc(a.certificate)}" loading="lazy" data-cert-url="${esc(a.certificate)}" alt="已通过审核的证书" title="点击放大查看" /><a href="${esc(a.certificate)}" target="_blank" rel="noopener">查看证书原图</a>` : ""}
               </div>
             </div>`;
           }).join("")}
@@ -743,11 +743,110 @@ function renderAwardList(items) {
   }).join("");
 }
 
+// ---------- 我的荣誉证书（v0.19.0） ----------
+// 与教师端证书墙共用同一套竞赛活动分类顺序
+const CERT_CATEGORY_ORDER = [
+  "csp_j", "csp_s", "gesp", "noip", "noi", "noi_camp",
+  "noi_team", "girls", "apio", "ioi", "other",
+];
+
+function openStudentLightbox(url) {
+  if (!url) return;
+  $("#studentLightboxImg").src = url;
+  $("#studentImageLightbox").classList.remove("hidden");
+}
+
+function closeStudentLightbox() {
+  $("#studentImageLightbox").classList.add("hidden");
+  $("#studentLightboxImg").removeAttribute("src");
+}
+
+function bindHonorCertificates() {
+  $("#honorCertLevel")?.addEventListener("change", renderHonorCertificates);
+  const bindZoom = (id) => {
+    $(id)?.addEventListener("click", (e) => {
+      const t = e.target.closest("[data-cert-url]");
+      if (t && !e.target.closest("a")) openStudentLightbox(t.getAttribute("data-cert-url"));
+    });
+  };
+  bindZoom("#honorCertGallery");
+  bindZoom("#awardWall");
+  $("#studentImageLightbox")?.addEventListener("click", closeStudentLightbox);
+  $("#studentLightboxClose")?.addEventListener("click", (e) => { e.stopPropagation(); closeStudentLightbox(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("#studentImageLightbox").classList.contains("hidden")) closeStudentLightbox();
+  });
+}
+
+function myApprovedCerts() {
+  return (_myAwards || []).filter(a => a.status === "approved" && a.certificate);
+}
+
+function renderHonorCertificates() {
+  const box = $("#honorCertGallery");
+  if (!box) return;
+  const all = myApprovedCerts();
+  const level = $("#honorCertLevel") ? $("#honorCertLevel").value : "";
+  const cats = new Set(all.map(a => a.category_key || "other"));
+  $("#honorCertSummary").textContent = `${all.length} 张证书 · ${cats.size} 个竞赛类别`;
+  const note = $("#honorCertNote");
+  if (!all.length) {
+    note.classList.add("hidden");
+    box.innerHTML = `<div class="hint">还没有已通过的证书。到「奖项申报」上传证书，老师审核通过后，你的荣誉会按竞赛分类陈列在这里。</div>`;
+    return;
+  }
+  const best = all.slice().sort((a, b) => rankOf(b) - rankOf(a))[0];
+  note.classList.remove("hidden");
+  note.innerHTML = `<b>🏅 已收获 ${all.length} 张荣誉证书</b>`
+    + `<span>最高荣誉 ${esc(MEDAL_EMOJI[best.level] || "🏅")} ${esc(ratingText(best))}</span>`
+    + `<span>覆盖 ${cats.size} 个竞赛类别</span>`;
+  const shown = level ? all.filter(a => a.level === level) : all;
+  if (!shown.length) {
+    box.innerHTML = `<div class="hint">该等级下暂无证书，可切换到「全部等级」查看。</div>`;
+    return;
+  }
+  const buckets = new Map();
+  for (const a of shown) {
+    const key = a.category_key || "other";
+    if (!buckets.has(key)) buckets.set(key, { label: a.category_label || "其他竞赛", items: [] });
+    buckets.get(key).items.push(a);
+  }
+  const order = (k) => {
+    const i = CERT_CATEGORY_ORDER.indexOf(k);
+    return i < 0 ? 999 : i;
+  };
+  const groups = [...buckets.entries()].sort((x, y) => order(x[0]) - order(y[0]));
+  box.innerHTML = groups.map(([, g]) => {
+    g.items.sort((a, b) => rankOf(b) - rankOf(a) || (b.award_date || "").localeCompare(a.award_date || ""));
+    return `<div class="cert-group">
+      <div class="cert-group-head"><b>${esc(g.label)}</b><span class="tag info">${g.items.length} 张</span></div>
+      <div class="cert-grid">${g.items.map(honorCertCard).join("")}</div>
+    </div>`;
+  }).join("");
+}
+
+function honorCertCard(a) {
+  const url = a.certificate;
+  return `<div class="cert-card">
+    <div class="cert-thumb-wrap" data-cert-url="${esc(url)}" title="点击放大查看证书">
+      <img class="cert-thumb" src="${esc(url)}" loading="lazy" alt="${esc(a.award_label || "荣誉证书")}" />
+      <span class="cert-zoom">放大查看</span>
+    </div>
+    <div class="cert-card-body">
+      <div class="cert-card-title">${esc(a.award_label || a.title || "竞赛奖项")} <span class="medal-tag medal-${esc(a.level)}">${esc(ratingText(a))}</span></div>
+      <div class="cert-card-award">${esc(a.activity_label || "其他竞赛")}</div>
+      <div class="sub">${esc(a.award_date || "日期未填")}${a.reviewed_by ? " · 由 " + esc(a.reviewed_by) + " 审核通过" : ""}</div>
+      <a class="cert-original" href="${esc(url)}" target="_blank" rel="noopener">查看原图 ↗</a>
+    </div>
+  </div>`;
+}
+
 async function loadAwards() {
   const data = await api("/api/student/awards");
   if (!data.ok) return;
   _myAwards = data.items || [];
   renderHonorCorner(data.summary || {});
+  renderHonorCertificates();
   renderAchievements();
   renderAwardList(_myAwards);
 }
@@ -1697,6 +1796,7 @@ async function init() {
   loadParentAccounts();
   bindCompleted();
   bindAwardForm();
+  bindHonorCertificates();
   const bindLuoguSync = (id, scope) => {
     const btn = $(id);
     if (!btn) return;
