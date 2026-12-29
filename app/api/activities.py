@@ -237,6 +237,11 @@ async def list_group_activities(
             .order_by(GroupActivity.activity_date.desc(), GroupActivity.start_time.desc(), GroupActivity.id.desc())
         )
     ).all()
+    # 活动列表的统计人数与明细口径一致：按当前兴趣组全体成员幂等补齐名册
+    for a in rows:
+        await activity_service.ensure_checkins(session, a)
+    if rows:
+        await session.commit()
     items = [await _activity_out(session, a) for a in rows]
     return {"ok": True, "activities": items, "server_time": activity_service.china_now_str()}
 
@@ -290,10 +295,9 @@ async def get_activity_detail(
     await _admin_group(session, a.group_id, getattr(request.state, "admin_id", 0))
     await activity_service.auto_close_expired(session)
     await session.refresh(a)
-    # v0.18.3：开启签到后才加入兴趣组的成员，打开明细/矩阵时补齐其待签到行
-    if a.status == "open":
-        await activity_service.ensure_checkins(session, a)
-        await session.commit()
+    # 单次活动签到明细始终展示兴趣组全体成员：无论 draft/open/closed，打开即幂等补齐缺失行
+    await activity_service.ensure_checkins(session, a)
+    await session.commit()
     return {
         "ok": True,
         "activity": await _activity_out(session, a),
