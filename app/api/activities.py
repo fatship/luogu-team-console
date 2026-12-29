@@ -46,6 +46,7 @@ class ActivityIn(BaseModel):
     activity_date: str = Field(min_length=10, max_length=10)  # YYYY-MM-DD
     start_time: str = Field(min_length=5, max_length=5)  # HH:MM
     duration_minutes: int = Field(default=90, ge=5, le=1440)
+    checkin_minutes: int = Field(default=activity_service.CHECKIN_DEFAULT_MINUTES, ge=1, le=480)
 
 
 class StartCheckinIn(BaseModel):
@@ -144,6 +145,10 @@ async def _counts(session: AsyncSession, activity_id: int) -> dict:
 
 
 async def _activity_out(session: AsyncSession, a: GroupActivity, with_counts: bool = True) -> dict:
+    start_utc = activity_service.activity_start_utc(a)
+    leave_dl = activity_service.leave_deadline_utc(a)
+    start_at = to_china(start_utc).isoformat() if start_utc else None
+    leave_deadline = to_china(leave_dl).isoformat() if leave_dl else None
     out = {
         "id": a.id,
         "group_id": a.group_id,
@@ -153,9 +158,12 @@ async def _activity_out(session: AsyncSession, a: GroupActivity, with_counts: bo
         "duration_minutes": a.duration_minutes,
         "status": a.status,
         "status_label": activity_service.ACTIVITY_STATUS_LABELS.get(a.status, a.status),
+        "start_at": start_at,
         "checkin_minutes": a.checkin_minutes,
-        "checkin_started_at": _iso(a.checkin_started_at),
+        "checkin_start_at": _beijing_iso(a.checkin_started_at) or start_at,
         "checkin_deadline_at": _iso(a.checkin_deadline_at),
+        "leave_deadline_at": leave_deadline,
+        "leave_editable": activity_service.leave_editable(a),
         "closed_at": _iso(a.closed_at),
         "created_at": _iso(a.created_at),
         "server_time": activity_service.china_now_str(),
@@ -217,7 +225,7 @@ async def list_group_activities(
     session: AsyncSession = Depends(get_session),
 ):
     await _admin_group(session, group_id, getattr(request.state, "admin_id", 0))
-    await activity_service.auto_close_expired(session)
+    await activity_service.sync_activity_status(session)
     rows = (
         await session.scalars(
             select(GroupActivity)
@@ -226,7 +234,7 @@ async def list_group_activities(
         )
     ).all()
     items = [await _activity_out(session, a) for a in rows]
-    return {"ok": True, "activities": items}
+    return {"ok": True, "activities": items, "server_time": activity_service.china_now_str()}
 
 
 @router.post("/api/groups/{group_id}/activities")
@@ -244,12 +252,24 @@ async def create_group_activity(
         activity_date=payload.activity_date,
         start_time=payload.start_time,
         duration_minutes=payload.duration_minutes,
+        checkin_minutes=payload.checkin_minutes,
         status="draft",
         created_by=getattr(request.state, "admin_id", None),
     )
     session.add(a)
+    await session.flush()
+    # 建立活动即生成全体组员名册：学生/家长端立即可见，家长可提前请假
+    await activity_service.ensure_checkins(session, a)
     await session.commit()
-    return {"ok": True, "activity": await _activity_out(session, a), "message": "活动已创建"}
+    await activity_service.sync_activity_status(session)
+    await session.refresh(a)
+    leave_dl = activity_service.leave_deadline_china_iso(a)
+    return {
+        "ok": True,
+        "activity": await _activity_out(session, a),
+        "message": "活动已创建，学生与家长端已可见",
+        "leave_deadline_at": leave_dl,
+    }
 
 
 @router.get("/api/activities/{activity_id}")
@@ -285,17 +305,28 @@ async def start_checkin(
     if a.status == "closed":
         raise HTTPException(status_code=400, detail="该活动签到已结束，无法再次开启")
     now = utc_naive_now()
-    a.status = "open"
+    start = activity_service.activity_start_utc(a)
     a.checkin_minutes = payload.checkin_minutes
-    a.checkin_started_at = now
-    a.checkin_deadline_at = now + timedelta(minutes=payload.checkin_minutes)
-    await session.flush()
     await activity_service.ensure_checkins(session, a)
+    if start is not None and now < start:
+        # 早于活动开始时间：预约签到窗口，到点由 sync_activity_status 自动开放
+        a.status = "draft"
+        a.checkin_started_at = start
+        a.checkin_deadline_at = start + timedelta(minutes=payload.checkin_minutes)
+        msg = (
+            f"已设置签到窗口，活动开始时间（{a.activity_date} {a.start_time}）起 "
+            f"{payload.checkin_minutes} 分钟内学生可签到"
+        )
+    else:
+        a.status = "open"
+        a.checkin_started_at = now
+        a.checkin_deadline_at = now + timedelta(minutes=payload.checkin_minutes)
+        msg = f"已开启签到，{payload.checkin_minutes} 分钟内有效"
     await session.commit()
     return {
         "ok": True,
         "activity": await _activity_out(session, a),
-        "message": f"已开启签到，{payload.checkin_minutes} 分钟内有效",
+        "message": msg,
     }
 
 
@@ -405,17 +436,29 @@ async def set_absences_batch(
 async def get_activity_matrix(
     group_id: int,
     request: Request,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
     session: AsyncSession = Depends(get_session),
 ):
-    """签到矩阵：行=学生，列=活动，单元格=出勤/请假/缺席状态。"""
+    """签到矩阵：行=学生，列=活动，单元格=出勤/请假/缺席状态。
+
+    教师可设定统计开始日期与结束日期（按北京时间活动日期过滤）。
+    """
     await _admin_group(session, group_id, getattr(request.state, "admin_id", 0))
-    await activity_service.auto_close_expired(session)
+    await activity_service.sync_activity_status(session)
+    if start_date:
+        _validate_date_time(start_date, "00:00")
+    if end_date:
+        _validate_date_time(end_date, "00:00")
     uid_map = await activity_service.member_uid_map(session, group_id)
+    query = select(GroupActivity).where(GroupActivity.group_id == group_id)
+    if start_date:
+        query = query.where(GroupActivity.activity_date >= start_date)
+    if end_date:
+        query = query.where(GroupActivity.activity_date <= end_date)
     activities = (
         await session.scalars(
-            select(GroupActivity)
-            .where(GroupActivity.group_id == group_id)
-            .order_by(GroupActivity.activity_date, GroupActivity.start_time, GroupActivity.id)
+            query.order_by(GroupActivity.activity_date, GroupActivity.start_time, GroupActivity.id)
         )
     ).all()
     aids = [a.id for a in activities]
@@ -469,6 +512,8 @@ async def get_activity_matrix(
     }
     return {
         "ok": True,
+        "start_date": start_date or "",
+        "end_date": end_date or "",
         "activities": [await _activity_out(session, a, with_counts=False) for a in activities],
         "students": student_rows,
         "cells": cells,
@@ -487,7 +532,8 @@ async def student_pending_activities(
     uid = await _student_uid(session, account)
     if not uid:
         return {"ok": True, "pending": [], "server_time": activity_service.china_now_str()}
-    await activity_service.auto_close_expired(session)
+    await activity_service.sync_activity_status(session)
+    now = utc_naive_now()
     gids = (
         await session.scalars(
             select(InterestGroupMember.group_id).where(
@@ -510,6 +556,10 @@ async def student_pending_activities(
     ).all()
     pending = []
     for a, g in rows:
+        start = activity_service.activity_start_utc(a)
+        # 学生只能在活动设定开始时间之后签到
+        if start is not None and now < start:
+            continue
         # v0.18.3：签到开启后新加入的成员，登录时补齐待签到行
         await activity_service.ensure_checkins(session, a)
         c = await session.scalar(
@@ -528,6 +578,7 @@ async def student_pending_activities(
             "start_time": a.start_time,
             "duration_minutes": a.duration_minutes,
             "checkin_minutes": a.checkin_minutes,
+            "start_at": to_china(start).isoformat() if start else None,
             "checkin_deadline_at": _beijing_iso(a.checkin_deadline_at),
         })
     await session.commit()
@@ -539,36 +590,55 @@ async def student_activity_history(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ):
+    """学生端月历用：所在兴趣组的全部活动（教师创建后立即可见），附本人状态。"""
     account = await _student_account(request, session)
     uid = await _student_uid(session, account)
     if not uid:
-        return {"ok": True, "items": []}
+        return {"ok": True, "items": [], "server_time": activity_service.china_now_str()}
+    await activity_service.sync_activity_status(session)
     rows = (
         await session.execute(
-            select(ActivityCheckin, GroupActivity, InterestGroup)
-            .join(GroupActivity, GroupActivity.id == ActivityCheckin.activity_id)
+            select(GroupActivity, InterestGroup)
             .join(InterestGroup, InterestGroup.id == GroupActivity.group_id)
-            .where(ActivityCheckin.luogu_uid == uid)
-            .order_by(GroupActivity.activity_date.desc(), GroupActivity.start_time.desc())
+            .join(InterestGroupMember, InterestGroupMember.group_id == InterestGroup.id)
+            .where(InterestGroupMember.luogu_uid == uid)
+            .order_by(GroupActivity.activity_date.desc(), GroupActivity.start_time.desc(), GroupActivity.id.desc())
         )
     ).all()
-    return {
-        "ok": True,
-        "items": [
-            {
-                "activity_id": a.id,
-                "group_name": g.name,
-                "title": a.title,
-                "activity_date": a.activity_date,
-                "start_time": a.start_time,
-                "activity_status": a.status,
-                "status": c.status,
-                "status_label": activity_service.STATUS_LABELS.get(c.status, c.status),
-                "checkin_at": _beijing_iso(c.checkin_at),
-            }
-            for c, a, g in rows
-        ],
-    }
+    seen = set()
+    items = []
+    for a, g in rows:
+        if a.id in seen:
+            continue
+        seen.add(a.id)
+        c = await session.scalar(
+            select(ActivityCheckin).where(
+                ActivityCheckin.activity_id == a.id,
+                ActivityCheckin.luogu_uid == uid,
+            )
+        )
+        status = c.status if c else "pending"
+        items.append({
+            "activity_id": a.id,
+            "group_id": a.group_id,
+            "group_name": g.name,
+            "title": a.title,
+            "activity_date": a.activity_date,
+            "start_time": a.start_time,
+            "duration_minutes": a.duration_minutes,
+            "activity_status": a.status,
+            "status": status,
+            "status_label": activity_service.STATUS_LABELS.get(status, status),
+            "source": c.source if c else "",
+            "start_at": _beijing_iso(activity_service.activity_start_utc(a)),
+            "checkin_minutes": a.checkin_minutes,
+            "checkin_deadline_at": _beijing_iso(a.checkin_deadline_at),
+            "checkin_at": _beijing_iso(c.checkin_at) if c else None,
+            "ip_address": (c.ip_address or "") if c else "",
+            "mac_address": (c.mac_address or "") if c else "",
+            "note": (c.note or "") if c else "",
+        })
+    return {"ok": True, "items": items, "server_time": activity_service.china_now_str()}
 
 
 @router.post("/api/student/activities/{activity_id}/checkin")
@@ -583,10 +653,18 @@ async def student_checkin(
     if not uid:
         raise HTTPException(status_code=400, detail="账号未绑定洛谷 uid")
     a = await _get_activity(session, activity_id)
-    await activity_service.auto_close_expired(session)
+    await activity_service.sync_activity_status(session)
+    await session.refresh(a)
+    now = utc_naive_now()
+    start = activity_service.activity_start_utc(a)
+    if start is not None and now < start:
+        raise HTTPException(
+            status_code=400,
+            detail=f"活动尚未开始，{a.activity_date} {a.start_time} 起可签到",
+        )
     if a.status != "open":
         raise HTTPException(status_code=400, detail="当前活动未开启签到或已结束")
-    if a.checkin_deadline_at and utc_naive_now() > to_utc_naive(a.checkin_deadline_at):
+    if a.checkin_deadline_at and now > to_utc_naive(a.checkin_deadline_at):
         raise HTTPException(status_code=400, detail="已超过签到有效时间")
     if not await _is_group_member(session, a.group_id, uid):
         raise HTTPException(status_code=403, detail="你不是该兴趣组成员，无法签到")
@@ -645,10 +723,11 @@ async def parent_activities(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ):
+    """家长端月历用：孩子所在兴趣组的全部活动（教师创建后立即可见）。"""
     uid = await _parent_child_uid(request, session)
     if not uid:
         return {"ok": True, "items": [], "server_time": activity_service.china_now_str()}
-    await activity_service.auto_close_expired(session)
+    await activity_service.sync_activity_status(session)
     gids = (
         await session.scalars(
             select(InterestGroupMember.group_id).where(
@@ -663,20 +742,30 @@ async def parent_activities(
             select(GroupActivity, InterestGroup)
             .join(InterestGroup, InterestGroup.id == GroupActivity.group_id)
             .where(GroupActivity.group_id.in_(list(dict.fromkeys(gids))))
-            .order_by(GroupActivity.activity_date.desc(), GroupActivity.start_time.desc())
-            .limit(30)
+            .order_by(GroupActivity.activity_date.desc(), GroupActivity.start_time.desc(), GroupActivity.id.desc())
         )
     ).all()
+    seen = set()
     items = []
     for a, g in rows:
+        if a.id in seen:
+            continue
+        seen.add(a.id)
         c = await session.scalar(
             select(ActivityCheckin).where(
                 ActivityCheckin.activity_id == a.id,
                 ActivityCheckin.luogu_uid == uid,
             )
         )
+        my_status = c.status if c else "pending"
+        editable = activity_service.leave_editable(a)
+        can_leave = editable and a.status != "closed" and my_status != "present"
+        if c and c.source == "teacher":
+            can_leave = False
+        can_cancel = bool(c and c.source == "parent" and my_status in ("personal_leave", "sick_leave") and editable)
         items.append({
             "activity_id": a.id,
+            "group_id": a.group_id,
             "group_name": g.name,
             "title": a.title,
             "activity_date": a.activity_date,
@@ -684,15 +773,39 @@ async def parent_activities(
             "duration_minutes": a.duration_minutes,
             "status": a.status,
             "status_label": activity_service.ACTIVITY_STATUS_LABELS.get(a.status, a.status),
+            "start_at": _beijing_iso(activity_service.activity_start_utc(a)),
+            "checkin_minutes": a.checkin_minutes,
             "checkin_deadline_at": _beijing_iso(a.checkin_deadline_at),
-            "my_status": (c.status if c else "pending"),
-            "my_status_label": activity_service.STATUS_LABELS.get(
-                c.status if c else "pending", "待处理"
-            ),
+            "leave_deadline_at": activity_service.leave_deadline_china_iso(a),
+            "leave_editable": editable,
+            "can_leave": can_leave,
+            "can_cancel_leave": can_cancel,
+            "my_status": my_status,
+            "my_status_label": activity_service.STATUS_LABELS.get(my_status, "待处理"),
+            "source": (c.source if c else ""),
             "source_label": activity_service.SOURCE_LABELS.get(c.source, "") if c else "",
-            "note": c.note if c else "",
+            "note": (c.note or "") if c else "",
+            "ip_address": (c.ip_address or "") if c else "",
         })
     return {"ok": True, "items": items, "server_time": activity_service.china_now_str()}
+
+
+def _check_parent_leave_allowed(a: GroupActivity, c: Optional[ActivityCheckin], status: str) -> None:
+    """家长请假 / 修改 / 撤销的统一校验：活动开始前 30 分钟截止。"""
+    if a.status == "closed":
+        raise HTTPException(status_code=400, detail="活动已结束，无法修改请假")
+    if not activity_service.leave_editable(a):
+        dl = activity_service.leave_deadline_china_iso(a)
+        raise HTTPException(
+            status_code=400,
+            detail=f"请假修改已于活动开始前 30 分钟截止（截止 {dl}）",
+        )
+    if c and c.status == "present":
+        raise HTTPException(status_code=400, detail="孩子已完成签到，无需请假或撤销")
+    if c and c.source == "teacher":
+        raise HTTPException(status_code=400, detail="教师已登记出勤结果，无法由家长修改")
+    if status not in ("personal_leave", "sick_leave"):
+        raise HTTPException(status_code=400, detail="请假类型只能是事假或病假")
 
 
 @router.post("/api/parent/activities/{activity_id}/leave")
@@ -706,22 +819,17 @@ async def parent_leave(
     if not uid:
         raise HTTPException(status_code=400, detail="未绑定孩子账号")
     a = await _get_activity(session, activity_id)
-    await activity_service.auto_close_expired(session)
-    if a.status != "open":
-        raise HTTPException(status_code=400, detail="该活动当前不在签到阶段，无法请假")
-    if payload.status not in ("personal_leave", "sick_leave"):
-        raise HTTPException(status_code=400, detail="请假类型只能是事假或病假")
+    await activity_service.sync_activity_status(session)
+    await session.refresh(a)
     if not await _is_group_member(session, a.group_id, uid):
         raise HTTPException(status_code=403, detail="孩子不是该兴趣组成员")
-
     c = await session.scalar(
         select(ActivityCheckin).where(
             ActivityCheckin.activity_id == a.id,
             ActivityCheckin.luogu_uid == uid,
         )
     )
-    if c and c.status == "present":
-        raise HTTPException(status_code=400, detail="孩子已完成签到，无需请假")
+    _check_parent_leave_allowed(a, c, payload.status)
     if c is None:
         uid_map = await activity_service.member_uid_map(session, a.group_id)
         c = ActivityCheckin(
@@ -738,3 +846,36 @@ async def parent_leave(
         "ok": True,
         "message": f"已代为提交{activity_service.STATUS_LABELS[payload.status]}",
     }
+
+
+@router.delete("/api/parent/activities/{activity_id}/leave")
+async def parent_cancel_leave(
+    activity_id: int,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+):
+    """撤销家长请假：同样受活动开始前 30 分钟截止限制。"""
+    uid = await _parent_child_uid(request, session)
+    if not uid:
+        raise HTTPException(status_code=400, detail="未绑定孩子账号")
+    a = await _get_activity(session, activity_id)
+    await activity_service.sync_activity_status(session)
+    await session.refresh(a)
+    if not await _is_group_member(session, a.group_id, uid):
+        raise HTTPException(status_code=403, detail="孩子不是该兴趣组成员")
+    c = await session.scalar(
+        select(ActivityCheckin).where(
+            ActivityCheckin.activity_id == a.id,
+            ActivityCheckin.luogu_uid == uid,
+        )
+    )
+    if c is None or c.source != "parent" or c.status not in ("personal_leave", "sick_leave"):
+        raise HTTPException(status_code=400, detail="当前没有可撤销的家长请假记录")
+    _check_parent_leave_allowed(a, c, "sick_leave")
+    c.status = "pending"
+    c.source = "system"
+    c.note = ""
+    c.ip_address = ""
+    c.checkin_at = None
+    await session.commit()
+    return {"ok": True, "message": "已撤销请假，状态恢复为待处理"}

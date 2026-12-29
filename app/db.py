@@ -585,6 +585,9 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     # luogu_bank_problems / luogu_bank_problem_tags / luogu_bank_meta）
     # 由 create_all 自动建表，用于算法分类检索与按难度/标签推荐题目。
     ("v0.18.0", lambda c: None),
+    # v0.20.0：活动月历、家长请假 30 分钟截止、按开始时间自动签到、矩阵统计区间
+    # 全部复用既有字段与时间计算，无表结构变更。
+    ("v0.20.0", lambda c: None),
 ]
 
 

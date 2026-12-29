@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>家长中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=65" />
+  <link rel="stylesheet" href="/assets/styles.css?v=73" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -162,14 +162,23 @@
     <!-- 活动与请假 -->
     <section class="page hidden" id="tab-activities">
       <section class="panel">
-        <h2>兴趣组活动与请假 <span class="hint-inline" id="activitySummary"></span></h2>
-        <div class="hint">孩子无法正常登录学生中心签到时，可在签到有效时间内由家长代为提交事假或病假。活动签到结束后，未签到且未请假的记录由指导老师登记原因。</div>
+        <h2>兴趣组活动月历 <span class="hint-inline" id="activitySummary"></span></h2>
+        <div class="hint">老师建立活动后即可在此月历中看到并代为请假。请假（含修改与撤销）须在<b>活动开始前 30 分钟</b>完成，方便老师上课统计；逾期不可修改，由指导老师登记出勤原因。</div>
+        <div id="activityCalendar"></div>
+      </section>
+      <section class="panel">
+        <h2>所选日期活动与请假 <span class="hint-inline" id="activityDaySummary"></span></h2>
+        <div id="activityDayDetail" class="act-day-detail">加载中…</div>
+      </section>
+      <section class="panel">
+        <h2>全部活动清单</h2>
         <div id="activityList" class="activity-list">加载中…</div>
       </section>
     </section>
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/parent.js?v=65"></script>
+  <script src="/assets/activity_calendar.js?v=73"></script>
+  <script src="/assets/parent.js?v=73"></script>
 </body>
 </html>

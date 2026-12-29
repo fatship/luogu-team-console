@@ -1933,6 +1933,9 @@ let _activityDismissed = new Set();
 let _activityPopupOpen = false;
 let _activityPopupQueue = [];
 let _activityPopupCurrent = null;
+let _studentActivities = [];
+let _studentCalMonth = "";
+let _studentCalDay = "";
 
 function actTime(dt) {
   if (!dt) return "—";
@@ -1992,7 +1995,72 @@ function renderActivityHistory(items) {
       <td>${esc(a.start_time)}</td>
       <td>${actStatusTag(a.status, a.status_label)}</td>
       <td>${esc(actTime(a.checkin_at))}</td>
-    </tr>`).join("") : `<tr><td colspan="6" class="hint">暂无活动签到记录。</td></tr>`;
+      <td class="sub">${esc(a.ip_address || "—")}</td>
+    </tr>`).join("") : `<tr><td colspan="7" class="hint">暂无活动记录。</td></tr>`;
+}
+
+function studentCanCheckin(a) {
+  if (a.activity_status !== "open" || a.status !== "pending") return false;
+  const now = Date.now();
+  if (a.start_at && new Date(a.start_at).getTime() > now) return false;
+  if (a.checkin_deadline_at && new Date(a.checkin_deadline_at).getTime() < now) return false;
+  return true;
+}
+
+function renderStudentActivityCalendar() {
+  const box = $("#activityCalendar");
+  if (!box || typeof renderActivityMonthCalendar !== "function") return;
+  renderActivityMonthCalendar({
+    container: box,
+    items: _studentActivities,
+    month: _studentCalMonth,
+    selectedDate: _studentCalDay,
+    onMonthChange(m) { _studentCalMonth = m; renderStudentActivityCalendar(); },
+    onSelectDate(day) { _studentCalDay = day; renderStudentActivityCalendar(); renderStudentActivityDay(); },
+    onSelectActivity(item) {
+      _studentCalDay = item.activity_date;
+      _studentCalMonth = (item.activity_date || "").slice(0, 7);
+      renderStudentActivityCalendar();
+      renderStudentActivityDay();
+      if (studentCanCheckin(item)) openActivityPopup(item);
+    },
+  });
+}
+
+function renderStudentActivityDay() {
+  const box = $("#activityDayDetail");
+  const sum = $("#activityDaySummary");
+  if (!box) return;
+  const day = _studentCalDay || (_studentActivities[0] && _studentActivities[0].activity_date) || "";
+  const items = _studentActivities.filter(a => a.activity_date === day)
+    .sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)));
+  if (sum) sum.textContent = day ? `${day} · ${items.length} 场` : "未选择日期";
+  if (!items.length) {
+    box.innerHTML = `<div class="hint">${day ? "这一天没有兴趣组活动。" : "暂无活动。"}</div>`;
+    return;
+  }
+  box.innerHTML = items.map(a => {
+    const can = studentCanCheckin(a);
+    const extra = [
+      a.checkin_at ? `签到于 ${esc(actTime(a.checkin_at))}` : "",
+      a.ip_address ? `IP ${esc(a.ip_address)}` : "",
+      a.mac_address ? `MAC ${esc(a.mac_address)}` : "",
+      a.note ? `说明：${esc(a.note)}` : "",
+    ].filter(Boolean).join(" · ");
+    return `<div class="activity-pending-item">
+      <div>
+        <b>${esc(a.title)}</b> ${actStatusTag(a.status, a.status_label)}
+        <div class="hint">${esc(a.group_name)} · ${esc(a.activity_date)} ${esc(a.start_time)} · 时长 ${a.duration_minutes || 90} 分钟 · 签到有效 ${a.checkin_minutes || 15} 分钟</div>
+        ${extra ? `<div class="hint">${extra}</div>` : ""}
+        ${a.checkin_deadline_at && a.status === "pending" ? `<div class="hint">签到截止：${esc(actTime(a.checkin_deadline_at))}</div>` : ""}
+      </div>
+      ${can ? `<button class="mini primary" type="button" data-day-checkin="${a.activity_id}">立即签到</button>` : ""}
+    </div>`;
+  }).join("");
+  $$("[data-day-checkin]").forEach(btn => btn.addEventListener("click", () => {
+    const item = items.find(x => x.activity_id === Number(btn.dataset.dayCheckin));
+    if (item) openActivityPopup(item);
+  }));
 }
 
 function openActivityPopup(item) {
@@ -2062,8 +2130,11 @@ async function loadStudentActivities(autoPopup = false) {
       api("/api/student/activities"),
     ]);
     const pending = p.pending || [];
+    _studentActivities = h.items || [];
+    renderStudentActivityCalendar();
+    renderStudentActivityDay();
     renderActivityPending(pending);
-    renderActivityHistory(h.items || []);
+    renderActivityHistory(_studentActivities);
     if (autoPopup && !_activityPopupOpen) {
       const fresh = pending.filter(a => !_activityDismissed.has(a.activity_id));
       if (fresh.length) {

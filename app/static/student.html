@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=72" />
+  <link rel="stylesheet" href="/assets/styles.css?v=73" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -327,16 +327,21 @@
     <!-- 活动签到 -->
     <section class="page hidden" id="tab-activities">
       <section class="panel">
-        <h2>兴趣组活动签到 <span class="hint-inline" id="activityPendingSummary"></span></h2>
-        <div class="hint">指导老师开启签到后，登录学生中心会自动弹出签到框。签到会记录登录 IP 与主机 MAC（优先由服务器 ARP 自动识别，识别不到时可手动填写）。如无法签到，请家长登录家长中心代为请假。</div>
-        <div id="activityPendingBox" class="activity-pending-box">加载中…</div>
+        <h2>兴趣组活动月历 <span class="hint-inline" id="activityPendingSummary"></span></h2>
+        <div class="hint">老师建立活动后即在此月历中显示。到达活动开始时间起开放签到，签到记录你访问服务器的 IP 地址与主机 MAC（优先由服务器 ARP 自动识别，可手动补充）。若无法签到，请家长在家长中心代请假。</div>
+        <div id="activityCalendar"></div>
+        <div id="activityPendingBox" class="activity-pending-box" style="margin-top:12px"></div>
+      </section>
+      <section class="panel">
+        <h2>所选日期活动 <span class="hint-inline" id="activityDaySummary"></span></h2>
+        <div id="activityDayDetail" class="act-day-detail">加载中…</div>
       </section>
       <section class="panel">
         <h2>我的签到记录 <span class="hint-inline" id="activityHistorySummary"></span></h2>
         <div class="table-wrap">
           <table class="student-table">
             <thead>
-              <tr><th>活动</th><th>兴趣组</th><th>日期</th><th>开始时间</th><th>状态</th><th>签到时间</th></tr>
+              <tr><th>活动</th><th>兴趣组</th><th>日期</th><th>开始时间</th><th>状态</th><th>签到时间</th><th>IP 地址</th></tr>
             </thead>
             <tbody id="activityHistoryBody"></tbody>
           </table>
@@ -365,6 +370,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/student.js?v=72"></script>
+  <script src="/assets/activity_calendar.js?v=73"></script>
+  <script src="/assets/student.js?v=73"></script>
 </body>
 </html>

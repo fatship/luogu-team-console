@@ -152,6 +152,14 @@
 - 分类口径统一放在 `app/services/awards.py` 的 `certificate_category()`（教师端与学生端共用）；成果仍按洛谷 uid 归并，跨团队档案不会重复计数。本次为纯展示功能，无表结构变更。
 - 新增接口：`GET /api/awards/certificates?group_by=activity|level|class&level=&keyword=`（返回分组、等级计数、学生数、证书卡片）；`/api/student/awards` 的条目补充 `activity_label`、`category_key`、`category_label`、`rating_label` 字段。
 
+### 📅 兴趣组活动月历、请假截止与签到矩阵（v0.20.0）
+- **活动建立即三端可见**：教师新建活动时即幂等生成全体兴趣组成员的 `pending` 名册；学生端与家长端按**课程表式月历**展示所在兴趣组的全部活动（周一为周起点、北京时间今天高亮、可按月上/下月切换、点击活动或日期查看详情），不再只显示待签到列表。三端共用公共渲染器 `app/static/activity_calendar.js`。
+- **家长请假与撤销**：家长端在活动开始前可提交事假/病假、修改请假说明、撤销请假（撤销后恢复 `pending`）；请假、修改、撤销统一在**活动开始前 30 分钟**截止（`LEAVE_CUTOFF_MINUTES=30`），截止后按钮隐藏并展示截止时间，方便教师上课统计。学生已签到或教师已登记出勤后家长不可再改。
+- **按开始时间自动开放签到**：活动按 `activity_date + start_time`（北京时间）自动由 `draft` 转为 `open`，并按 `checkin_minutes`（默认 15 分钟，教师可设）计算签到截止并自动 `closed`；学生未到开始时间不能签到（接口返回 400「活动尚未开始」）。
+- **签到记录访问服务器 IP**：优先 `X-Forwarded-For`，其次 `X-Real-IP`，再退回 `request.client.host`；同时尝试 ARP 反查 MAC 或采用学生手动填写的 MAC。教师端签到明细、学生端活动历史、签到矩阵悬停提示均展示 IP。
+- **签到矩阵统计区间**：教师端「查看签到矩阵」可设定`统计开始日期`与`结束日期`，`GET /groups/{id}/activity-matrix?start_date=&end_date=` 按北京时间活动日期过滤，行=学生、列=活动，支持出勤次数统计与备注/IP 悬停查看。
+- 本次无表结构变更（`app/db.py` 登记 `v0.20.0` 迁移占位）；时间计算统一收敛在 `app/services/activity.py`。
+
 ### 👨‍👩‍👧 家长账号与家长中心（v0.13.0）
 - **学生开户**：学生登录后在「信息维护 → 家长账号」里开通家长账号，每个学生**最多 2 个**。填写家长账号（2~30 位、不含空格）、称呼与关系、初始密码（至少 6 位）；家长忘记密码时由学生重置，也可以撤销账号。
 - **家长登录**：登录页 `/login` 有「学生家长登录」「管理员登录」两个并立选项；「学生家长登录」下是学生/家长共用表单，填好账号密码后点横向并排的「进入学生中心」或「进入家长中心」；`/parent/login` 直达同一页面，管理员为 `/admin/login`。家长会话用独立 Cookie `parent_session`，与管理员、学生会话互不通用。
@@ -479,7 +487,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 **管理员认证**
 - `POST /api/auth/login`（body `{username, password}`）、`POST /api/auth/logout`
 - `GET /api/auth/me`（当前管理员，含 `role` / `role_label` / `is_sysadmin`）、`POST /api/auth/change-password`（body `{old_password, new_password}`）
-- 家长端（独立会话 `parent_session`）：`POST /api/parent/login`、`POST /api/parent/logout`、`GET /api/parent/me`、`POST /api/parent/change-password`、`GET /api/parent/overview`、`GET /api/parent/completed?month=`、`GET /api/parent/study-notes`、`GET /api/parent/contests`、`GET /api/parent/groups`、`GET /api/parent/activities`、`POST /api/parent/activities/{id}/leave`
+- 家长端（独立会话 `parent_session`）：`POST /api/parent/login`、`POST /api/parent/logout`、`GET /api/parent/me`、`POST /api/parent/change-password`、`GET /api/parent/overview`、`GET /api/parent/completed?month=`、`GET /api/parent/study-notes`、`GET /api/parent/contests`、`GET /api/parent/groups`、`GET /api/parent/activities`、`POST /api/parent/activities/{id}/leave`、`DELETE /api/parent/activities/{id}/leave`
 
 **学生端认证与学生中心**
 - `POST /api/student/login`（洛谷用户名，初始密码同用户名）、`POST /api/student/logout`、`GET /api/student/me`
@@ -506,8 +514,9 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 - `GET /retired`（当前团队退队名单）、`POST /retired`（body `{student_ids, left_team}`，`left_team=true` 加入名单 / `false` 移出恢复）
 - `GET /groups`（兴趣组列表）、`POST /groups`（创建）、`GET /groups/{id}`（详情）、`PUT /groups/{id}`（编辑名称/颜色/成员）、`DELETE /groups/{id}`
 - `GET /groups/{id}/dashboard?low_days=`（虚拟班级学习状态：做题数/活跃度/团队分布/难度/算法/趋势/需关注名单/成员内容评分）
-- `GET /groups/{id}/activities`、`POST /groups/{id}/activities`（活动列表/新建）、`GET /api/activities/{id}`（签到明细）、`POST /api/activities/{id}/start-checkin`、`POST /api/activities/{id}/close`、`DELETE /api/activities/{id}`（删除活动及全部签到明细，v0.16.1）、`PUT /api/activities/{id}/checkins/{checkin_id}`、`PUT /api/activities/{id}/absences`、`GET /groups/{id}/activity-matrix`（签到矩阵）
-- 学生端活动接口：`GET /api/student/activities/pending`、`GET /api/student/activities`、`POST /api/student/activities/{id}/checkin`（body `{mac_address}`，记录 IP/MAC）
+- `GET /groups/{id}/activities`、`POST /groups/{id}/activities`（活动列表/新建，body 含 `checkin_minutes`，v0.20.0 新建即生成全体名册并返回 `leave_deadline_at`/`leave_editable`）、`GET /api/activities/{id}`（签到明细）、`POST /api/activities/{id}/start-checkin`、`POST /api/activities/{id}/close`、`DELETE /api/activities/{id}`（删除活动及全部签到明细，v0.16.1）、`PUT /api/activities/{id}/checkins/{checkin_id}`、`PUT /api/activities/{id}/absences`、`GET /groups/{id}/activity-matrix?start_date=&end_date=`（签到矩阵，v0.20.0 支持统计日期区间）
+- 学生端活动接口：`GET /api/student/activities/pending`（仅返回已到开始时间且未截止的活动）、`GET /api/student/activities`（所在兴趣组全部活动，供月历展示，附本人状态/IP/MAC/截止时间）、`POST /api/student/activities/{id}/checkin`（body `{mac_address}`，仅活动开始时间后允许，记录访问服务器 IP/MAC）
+- 家长端活动接口：`GET /api/parent/activities`（孩子所在兴趣组全部活动，附 `leave_deadline_at`/`leave_editable`/`can_leave`/`can_cancel_leave`）、`POST /api/parent/activities/{id}/leave`（body `{status: sick_leave|personal_leave, note}`，提交或修改请假，须在活动开始前 30 分钟完成）、`DELETE /api/parent/activities/{id}/leave`（撤销请假，同样受 30 分钟截止约束）
 - `GET /groups/{id}/luogu-contests`、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（兴趣组官方比赛参与情况与同步，只处理已结束比赛，已有名次不重复查询；兼容 `months=1|3|12|36`）
 - `GET /groups/{id}/contests`（兴趣组比赛积分总榜/参赛明细/比赛清单）、`POST /groups/{id}/contests/sync`（同步组涉及团队的比赛+排行榜）
 - `GET /groups/{id}/luogu-contests`（兴趣组洛谷官方比赛参与：汇总/学生榜/全部记录/按比赛分组）、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（后台同步组内学生官方比赛成绩，进度复用 `/luogu-contests/sync/status`，含当前比赛名与进度；完成后前端自动刷新榜单）
