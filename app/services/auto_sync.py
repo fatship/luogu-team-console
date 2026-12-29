@@ -6,8 +6,8 @@
 - 自动任务只执行增量操作：成员名册 upsert、按 record_id 增量拉取提交、
   本地成绩快照、团队比赛增量同步、洛谷公开赛增量同步（仅近 30 天已结束比赛，
   已有名次自动跳过）；不做全量历史回拉、不重算已完成榜单；
-- 后台主线程每 30 秒检查一次，错过窗口超过 15 分钟不补跑
-  （避免服务在白天重启时立刻触发一次凌晨任务）。
+- 后台主线程每 30 秒检查一次；若计划时刻已过且当天尚未执行过（例如凌晨服务未开机），
+  在服务恢复后补跑一次，避免白天新提交长期滞后；同一天最多执行一次。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_WINDOW_START = "01:00"
 DEFAULT_WINDOW_END = "01:10"
 TICK_SECONDS = 30
-MISSED_WINDOW_GRACE = 15 * 60  # 错过计划时刻超过 15 分钟则视为错过，不补跑
+MISSED_WINDOW_GRACE = 15 * 60  # 超过该时长视为「错过计划时刻」，恢复后在当天补跑一次
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 _RUN_LOCK = asyncio.Lock()
 _LOOP_TASK: Optional[asyncio.Task] = None
@@ -126,7 +126,7 @@ async def update_config(
     return cfg
 
 
-async def run_incremental_sync(admin_id: int) -> dict:
+async def run_incremental_sync(admin_id: int, *, catchup: bool = False) -> dict:
     """执行一次该管理员名下团队的增量更新（可由调度器调用）。"""
     async with async_session() as session:
         cfg = await ensure_config(session, admin_id)
@@ -158,6 +158,7 @@ async def run_incremental_sync(admin_id: int) -> dict:
         fetched = 0
         added = 0
         member_count = 0
+        failed_uids: list[int] = []
         try:
             # 1) 名册增量 upsert（不做逐人主页补抓，避免 N 次额外请求）
             for team in teams:
@@ -184,6 +185,8 @@ async def run_incremental_sync(admin_id: int) -> dict:
                 res = await sync_service.sync_uid_submissions(
                     client, session, uid, rows
                 )
+                if res.get("error"):
+                    failed_uids.append(uid)
                 fetched += res.get("fetched", 0)
                 added += res.get("added", 0)
 
@@ -235,7 +238,11 @@ async def run_incremental_sync(admin_id: int) -> dict:
                 f"覆盖 {len(teams)} 个团队 / {len(by_uid)} 位学生；"
                 + "；".join(extras)
             )
-            cfg.last_status = "ok"
+            if failed_uids:
+                message += f"；提交同步失败 {len(failed_uids)} 人（uid: {', '.join(str(u) for u in failed_uids[:8])}）"
+            if catchup:
+                message += "（错过计划时刻后补跑）"
+            cfg.last_status = "partial" if failed_uids else "ok"
             cfg.last_message = message
             cfg.last_added = added
         except Exception as exc:  # noqa: BLE001 - 自动任务不能拖垮服务
@@ -269,22 +276,25 @@ async def _tick() -> None:
             )
         ).all()
         due_admin_ids: list[int] = []
+        catchup_admin_ids: set[int] = set()
         for cfg in configs:
             if cfg.run_date != today:
                 cfg.run_date = today
                 cfg.run_time = pick_run_time(cfg.window_start, cfg.window_end)
                 await session.commit()
             scheduled = _hhmmss_seconds(cfg.run_time)
-            if cur_sec < scheduled or cur_sec - scheduled > MISSED_WINDOW_GRACE:
+            if cur_sec < scheduled:
                 continue
             last_bj = to_china(cfg.last_run_at)
             if last_bj and last_bj.strftime("%Y-%m-%d") == today:
                 continue
             due_admin_ids.append(int(cfg.admin_id))
+            if cur_sec - scheduled > MISSED_WINDOW_GRACE:
+                catchup_admin_ids.add(int(cfg.admin_id))
 
     for admin_id in due_admin_ids:
         async with _RUN_LOCK:
-            await run_incremental_sync(admin_id)
+            await run_incremental_sync(admin_id, catchup=admin_id in catchup_admin_ids)
 
 
 async def auto_sync_loop() -> None:
