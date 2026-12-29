@@ -1310,7 +1310,7 @@ function renderGroupActivities() {
       </div>
       <div id="matrixContent" style="margin-top:10px"><div class="hint">加载中…</div></div>
     </div>
-    <div class="panel">
+    <div class="panel ${_actTopMode === "create" ? "" : "hidden"}" id="actListPanel">
       <h3 style="margin:0 0 10px;font-size:14px">活动列表 <span class="hint-inline" id="actListHint">${list.length} 场</span>
         <button class="mini ${_actViewMode === "calendar" ? "primary" : ""}" data-act-view="calendar" type="button">月历视图</button>
         <button class="mini ${_actViewMode === "list" ? "primary" : ""}" data-act-view="list" type="button">列表视图</button>
@@ -1321,7 +1321,8 @@ function renderGroupActivities() {
         return `<div class="row-item admin-row" data-act-id="${a.id}">
           <div>
             <div class="name">${esc(a.title)} ${activityStatusTag(a.status)}</div>
-            <div class="sub">${esc(a.activity_date)} ${esc(a.start_time)} · 持续 ${a.duration_minutes} 分钟 · 签到有效 ${a.checkin_minutes || 15} 分钟` +
+            <div class="sub">${esc(a.activity_date)} ${esc(a.start_time)} · 持续 ${a.duration_minutes} 分钟` +
+              (a.checkin_deadline_at ? ` · 签到截止 ${esc(actLocalTime(a.checkin_deadline_at))}` : "") +
               (a.leave_deadline_at ? ` · 请假截止 ${esc(actLocalTime(a.leave_deadline_at))}` : "") + `</div>
             <div class="sub">已签到 ${c.present || 0} · 事假 ${c.personal_leave || 0} · 病假 ${c.sick_leave || 0} · 未请假 ${c.unexcused || 0} · 待处理 ${c.pending || 0}（共 ${c.total || 0} 人）</div>
           </div>
@@ -1332,7 +1333,7 @@ function renderGroupActivities() {
         </div>`;
       }).join("") : `<div class="hint">暂无活动。先在上方新建一场活动。</div>`}</div>
     </div>
-    <div class="panel ${_actDetailOpen ? "" : "hidden"}" id="actDetailPanel">
+    <div class="panel ${_actTopMode === "create" && _actDetailOpen ? "" : "hidden"}" id="actDetailPanel">
       <h3 style="margin:0 0 10px;font-size:14px">单次活动签到明细 <button class="mini" id="actRefreshBtn" type="button">刷新</button>
         <button class="mini danger" id="actDetailDelete" type="button">删除活动</button>
         <button class="mini" id="actDetailClose" type="button">收起</button></h3>
@@ -1345,14 +1346,19 @@ function renderGroupActivities() {
       </div>
     </div>`;
   bindActivityPanel();
-  if (_actViewMode === "calendar") renderAdminActivityCalendar();
-  if (_actDetailOpen && _activityDetail) renderActivityDetail(_activityDetail);
+  if (_actTopMode === "create" && _actViewMode === "calendar") renderAdminActivityCalendar();
+  if (_actTopMode === "create" && _actDetailOpen && _activityDetail) renderActivityDetail(_activityDetail);
   if (_actTopMode === "matrix") loadActivityMatrix();
 }
 
 function bindActivityPanel() {
   $$("[data-act-top]").forEach(btn => btn.addEventListener("click", () => {
     _actTopMode = btn.dataset.actTop;
+    if (_actTopMode === "matrix") {
+      _actDetailOpen = false;
+      _activityDetail = null;
+      stopActivityPoll();
+    }
     renderGroupActivities();
   }));
   $$("[data-act-view]").forEach(btn => btn.addEventListener("click", () => {
