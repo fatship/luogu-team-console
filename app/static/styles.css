@@ -1493,6 +1493,8 @@ button.danger { background: var(--danger); }
 .act-cal-op.danger { color: #b91c1c; border-color: #fecaca; background: #fef2f2; }
 .act-cal-op.danger:hover { border-color: #dc2626; color: #b91c1c; }
 .act-cal-note { font-size: 10px; color: var(--muted); line-height: 1.3; }
+.act-top-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.act-top-switch .mini { width: 100%; padding: 8px 12px; font-size: 13px; font-weight: 600; border-radius: 8px; }
 .act-day-detail { margin-top: 12px; }
 .act-day-detail h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
 .act-leave-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }

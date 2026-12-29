@@ -1236,6 +1236,7 @@ let _activityDetail = null;
 let _activityPollTimer = null;
 let _actViewMode = "list";   // list | calendar
 let _actCalMonth = "";
+let _actTopMode = "create";  // create | matrix（并列切换，互斥显示）
 let _matrixRange = { start: "", end: "" };
 
 function stopActivityPoll() {
@@ -1281,7 +1282,11 @@ function renderGroupActivities() {
   const today = new Date();
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   box.innerHTML = `
-    <div class="panel">
+    <div class="act-top-switch">
+      <button class="mini ${_actTopMode === "create" ? "primary" : ""}" data-act-top="create" type="button">新建活动</button>
+      <button class="mini ${_actTopMode === "matrix" ? "primary" : ""}" data-act-top="matrix" type="button">签到矩阵</button>
+    </div>
+    <div class="panel ${_actTopMode === "create" ? "" : "hidden"}" id="actCreatePanel">
       <h3 style="margin:0 0 10px;font-size:14px">新建活动</h3>
       <div class="auto-sync-row">
         <input id="actTitle" placeholder="活动名称（如：周末算法训练）" style="width:200px" />
@@ -1293,7 +1298,7 @@ function renderGroupActivities() {
       </div>
       <div class="hint">活动建立后<b>学生与家长端立即可见</b>（月历视图）。家长请假、修改与撤销须在<b>活动开始前 30 分钟</b>截止；学生到达设定开始时间自动开放签到，签到窗口为开始时间起 N 分钟，记录访问服务器的 IP 与 MAC。</div>
     </div>
-    <div class="panel">
+    <div class="panel ${_actTopMode === "matrix" ? "" : "hidden"}" id="actMatrixPanel">
       <h3 style="margin:0 0 10px;font-size:14px">签到矩阵 <span class="hint-inline" id="matrixRangeHint"></span>
         <button class="mini" id="matrixRefreshBtn" type="button">刷新矩阵</button></h3>
       <div class="filter-row">
@@ -1344,10 +1349,14 @@ function renderGroupActivities() {
   bindActivityPanel();
   if (_actViewMode === "calendar") renderAdminActivityCalendar();
   if (_activityDetail) renderActivityDetail(_activityDetail);
-  loadActivityMatrix();
+  if (_actTopMode === "matrix") loadActivityMatrix();
 }
 
 function bindActivityPanel() {
+  $$("[data-act-top]").forEach(btn => btn.addEventListener("click", () => {
+    _actTopMode = btn.dataset.actTop;
+    renderGroupActivities();
+  }));
   $$("[data-act-view]").forEach(btn => btn.addEventListener("click", () => {
     _actViewMode = btn.dataset.actView;
     renderGroupActivities();
