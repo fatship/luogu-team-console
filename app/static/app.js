@@ -1190,6 +1190,7 @@ async function openGroupDashboard(id, name, tab = "learn") {
   panel.scrollIntoView({ behavior: "smooth", block: "start" });
   if (_currentGroupId !== id) {
     _activityDetail = null;
+    _matrixRange = { start: "", end: "" };
     stopActivityPoll();
   }
   _currentGroupId = id;
@@ -1293,6 +1294,17 @@ function renderGroupActivities() {
       <div class="hint">活动建立后<b>学生与家长端立即可见</b>（月历视图）。家长请假、修改与撤销须在<b>活动开始前 30 分钟</b>截止；学生到达设定开始时间自动开放签到，签到窗口为开始时间起 N 分钟，记录访问服务器的 IP 与 MAC。</div>
     </div>
     <div class="panel">
+      <h3 style="margin:0 0 10px;font-size:14px">签到矩阵 <span class="hint-inline" id="matrixRangeHint"></span>
+        <button class="mini" id="matrixRefreshBtn" type="button">刷新矩阵</button></h3>
+      <div class="filter-row">
+        <label>统计开始日期：</label><input type="date" id="matrixStartDate" value="${esc(_matrixRange.start)}" />
+        <label>结束日期：</label><input type="date" id="matrixEndDate" value="${esc(_matrixRange.end)}" />
+        <button class="mini primary" id="matrixApplyBtn" type="button">应用统计区间</button>
+        <button class="mini" id="matrixClearBtn" type="button">清除</button>
+      </div>
+      <div id="matrixContent" style="margin-top:10px"><div class="hint">加载中…</div></div>
+    </div>
+    <div class="panel">
       <h3 style="margin:0 0 10px;font-size:14px">活动列表 <span class="hint-inline" id="actListHint">${list.length} 场</span>
         <button class="mini ${_actViewMode === "calendar" ? "primary" : ""}" data-act-view="calendar" type="button">月历视图</button>
         <button class="mini ${_actViewMode === "list" ? "primary" : ""}" data-act-view="list" type="button">列表视图</button>
@@ -1309,7 +1321,7 @@ function renderGroupActivities() {
           </div>
           <div class="spacer"></div>
           <div class="btn-row">
-            <button class="mini" data-act-action="view" data-id="${a.id}">签到明细 / 矩阵</button>
+            <button class="mini" data-act-action="view" data-id="${a.id}">签到明细</button>
             <button class="mini danger" data-act-action="delete" data-id="${a.id}">删除</button>
             ${a.status !== "closed" ? `<input type="number" class="act-minutes" data-id="${a.id}" value="${a.checkin_minutes || 15}" min="1" max="480" title="签到有效分钟数" style="width:66px" />
             <button class="mini primary" data-act-action="start" data-id="${a.id}">${a.status === "open" ? "重新设置签到" : "设置签到窗口"}</button>
@@ -1319,8 +1331,7 @@ function renderGroupActivities() {
       }).join("") : `<div class="hint">暂无活动。先在上方新建一场活动。</div>`}</div>
     </div>
     <div class="panel hidden" id="actDetailPanel">
-      <h3 style="margin:0 0 10px;font-size:14px">签到明细 <button class="mini" id="actRefreshBtn" type="button">刷新</button>
-        <button class="mini" id="actMatrixBtn" type="button">查看签到矩阵</button>
+      <h3 style="margin:0 0 10px;font-size:14px">单次活动签到明细 <button class="mini" id="actRefreshBtn" type="button">刷新</button>
         <button class="mini" id="actDetailClose" type="button">收起</button></h3>
       <div id="actDetailMeta" class="hint"></div>
       <div class="table-wrap" style="margin-top:10px">
@@ -1329,20 +1340,11 @@ function renderGroupActivities() {
           <tbody id="actCheckinBody"></tbody>
         </table>
       </div>
-      <div id="actMatrixBox" class="hidden" style="margin-top:14px">
-        <div class="filter-row">
-          <label>统计开始日期：</label><input type="date" id="matrixStartDate" value="${esc(_matrixRange.start)}" />
-          <label>结束日期：</label><input type="date" id="matrixEndDate" value="${esc(_matrixRange.end)}" />
-          <button class="mini primary" id="matrixApplyBtn" type="button">应用统计区间</button>
-          <button class="mini" id="matrixClearBtn" type="button">清除</button>
-          <span class="hint-inline" id="matrixRangeHint"></span>
-        </div>
-        <div id="matrixContent"></div>
-      </div>
     </div>`;
   bindActivityPanel();
   if (_actViewMode === "calendar") renderAdminActivityCalendar();
   if (_activityDetail) renderActivityDetail(_activityDetail);
+  loadActivityMatrix();
 }
 
 function bindActivityPanel() {
@@ -1402,11 +1404,7 @@ function bindActivityPanel() {
     $("#actDetailPanel").classList.add("hidden");
     stopActivityPoll();
   });
-  $("#actMatrixBtn")?.addEventListener("click", () => {
-    const box = $("#actMatrixBox");
-    box.classList.toggle("hidden");
-    if (!box.classList.contains("hidden")) loadActivityMatrix();
-  });
+  $("#matrixRefreshBtn")?.addEventListener("click", () => loadActivityMatrix());
   $("#matrixApplyBtn")?.addEventListener("click", () => {
     _matrixRange.start = $("#matrixStartDate").value || "";
     _matrixRange.end = $("#matrixEndDate").value || "";
@@ -1481,16 +1479,17 @@ function renderActivityDetail(data) {
     toast(data.message || (data.ok ? "已保存" : "保存失败"));
     if (data.ok) await loadActivityDetail(a.id);
   }));
-  if (!$("#actMatrixBox").classList.contains("hidden")) loadActivityMatrix();
 }
 
 async function loadActivityMatrix() {
   const box = $("#matrixContent");
   if (!box) return;
+  const gid = _currentGroupId;
   const qs = new URLSearchParams();
   if (_matrixRange.start) qs.set("start_date", _matrixRange.start);
   if (_matrixRange.end) qs.set("end_date", _matrixRange.end);
-  const data = await api(`/groups/${_currentGroupId}/activity-matrix${qs.toString() ? "?" + qs : ""}`);
+  const data = await api(`/groups/${gid}/activity-matrix${qs.toString() ? "?" + qs : ""}`);
+  if (gid !== _currentGroupId || !$("#matrixContent")) return;
   const acts = data.activities || [];
   const students = data.students || [];
   const cells = data.cells || {};
