@@ -208,15 +208,18 @@ async def run_incremental_sync(admin_id: int) -> dict:
 
             # 5) 洛谷公开赛增量同步（按 uid 去重，近 30 天已结束 Rated 赛）
             try:
-                pub_students = []
-                seen_uids: set[int] = set()
-                for m in members:
-                    uid = int(m.luogu_uid or 0)
-                    if uid and uid not in seen_uids:
-                        seen_uids.add(uid)
-                        s = await session.get(Student, m.student_id)
-                        if s is not None:
-                            pub_students.append(s)
+                seen_uids = {int(m.luogu_uid or 0) for m in members} - {0}
+                pub_students: list[Student] = []
+                if seen_uids:
+                    by_uid = {
+                        int(s.luogu_uid): s
+                        for s in (
+                            await session.scalars(
+                                select(Student).where(Student.luogu_uid.in_(seen_uids))
+                            )
+                        ).all()
+                    }
+                    pub_students = [by_uid[u] for u in sorted(seen_uids) if u in by_uid]
                 pub = await luogu_contest_service.sync_students_luogu_contests(
                     client, session, pub_students, scope="incremental"
                 )
