@@ -1974,12 +1974,8 @@ function renderActivityPending(list) {
         <span class="hint-inline">${esc(a.group_name)} · ${esc(a.activity_date)} ${esc(a.start_time)} · 签到有效 ${a.checkin_minutes} 分钟</span>
         <div class="hint">截止时间：${esc(actTime(a.checkin_deadline_at))}</div>
       </div>
-      <button class="mini primary" type="button" data-act-checkin="${a.activity_id}">立即签到</button>
+      <span class="hint-inline">请在上方月历内点击「立即签到」</span>
     </div>`).join("");
-  $$("[data-act-checkin]").forEach(btn => btn.addEventListener("click", () => {
-    const item = list.find(x => x.activity_id === Number(btn.dataset.actCheckin));
-    if (item) openActivityPopup(item);
-  }));
 }
 
 function renderActivityHistory(items) {
@@ -2017,6 +2013,20 @@ function renderStudentActivityCalendar() {
     selectedDate: _studentCalDay,
     onMonthChange(m) { _studentCalMonth = m; renderStudentActivityCalendar(); },
     onSelectDate(day) { _studentCalDay = day; renderStudentActivityCalendar(); renderStudentActivityDay(); },
+    actions(item) {
+      return studentCanCheckin(item)
+        ? [{ label: "立即签到", action: "checkin", cls: "primary", title: "现在签到并记录访问服务器 IP" }]
+        : [];
+    },
+    footNote(item) {
+      if (item.status === "present") return "已签到";
+      if (item.activity_status === "draft") return "未开始";
+      if (item.status === "pending" && item.activity_status === "closed") return "已结束";
+      return "";
+    },
+    onAction(item, action) {
+      if (action === "checkin" && studentCanCheckin(item)) openActivityPopup(item);
+    },
     onSelectActivity(item) {
       _studentCalDay = item.activity_date;
       _studentCalMonth = (item.activity_date || "").slice(0, 7);
@@ -2054,13 +2064,9 @@ function renderStudentActivityDay() {
         ${extra ? `<div class="hint">${extra}</div>` : ""}
         ${a.checkin_deadline_at && a.status === "pending" ? `<div class="hint">签到截止：${esc(actTime(a.checkin_deadline_at))}</div>` : ""}
       </div>
-      ${can ? `<button class="mini primary" type="button" data-day-checkin="${a.activity_id}">立即签到</button>` : ""}
+      ${can ? `<span class="hint-inline">请在上方月历内点击「立即签到」</span>` : ""}
     </div>`;
   }).join("");
-  $$("[data-day-checkin]").forEach(btn => btn.addEventListener("click", () => {
-    const item = items.find(x => x.activity_id === Number(btn.dataset.dayCheckin));
-    if (item) openActivityPopup(item);
-  }));
 }
 
 function openActivityPopup(item) {

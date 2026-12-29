@@ -36,7 +36,9 @@ function actCalStatusClass(item) {
  *   items: [{activity_id|id, activity_date, start_time, title, status, status_label, ...}],
  *   month: 'YYYY-MM',
  *   selectedDate: 'YYYY-MM-DD',
- *   onMonthChange(month), onSelectDate(dayKey), onSelectActivity(item)
+ *   actions(item): [{label, action, cls?, title?}]  // 日历格子内的操作按钮
+ *   footNote(item): string                          // 不可操作时的简短提示（如「已截止」）
+ *   onMonthChange(month), onSelectDate(dayKey), onSelectActivity(item), onAction(item, action)
  * }
  */
 function renderActivityMonthCalendar(opts) {
@@ -73,10 +75,21 @@ function renderActivityMonthCalendar(opts) {
     ].filter(Boolean).join(" ");
     cells.push(`<div class="${cls}" data-cal-day="${key}">
       <div class="act-cal-day">${day}${key === today ? '<span class="act-cal-today-tag">今天</span>' : ""}</div>
-      ${dayItems.map(it => `<button type="button" class="act-cal-chip ${actCalStatusClass(it)}"
-          data-cal-activity="${actCalEsc(it.activity_id != null ? it.activity_id : it.id)}"
-          title="${actCalEsc(`${it.start_time || ""} ${it.title || "活动"}${it.status_label ? " · " + it.status_label : ""}`)}"
-        >${actCalEsc(it.start_time || "")} ${actCalEsc(it.title || "活动")}</button>`).join("")}
+      ${dayItems.map(it => {
+        const id = actCalEsc(it.activity_id != null ? it.activity_id : it.id);
+        const ops = typeof opts.actions === "function" ? (opts.actions(it) || []) : [];
+        const note = !ops.length && typeof opts.footNote === "function" ? opts.footNote(it) : "";
+        return `<div class="act-cal-item" data-cal-item="${id}">
+          <button type="button" class="act-cal-chip ${actCalStatusClass(it)}"
+            data-cal-activity="${id}"
+            title="${actCalEsc(`${it.start_time || ""} ${it.title || "活动"}${it.status_label ? " · " + it.status_label : ""}`)}"
+          >${actCalEsc(it.start_time || "")} ${actCalEsc(it.title || "活动")}</button>
+          ${ops.length ? `<div class="act-cal-ops">${ops.map(op => `<button type="button"
+              class="act-cal-op ${actCalEsc(op.cls || "")}" data-cal-op="${actCalEsc(op.action)}"
+              data-cal-op-id="${id}" title="${actCalEsc(op.title || op.label)}">${actCalEsc(op.label)}</button>`).join("")}</div>` : ""}
+          ${note ? `<div class="act-cal-note">${actCalEsc(note)}</div>` : ""}
+        </div>`;
+      }).join("")}
     </div>`);
   }
   box.innerHTML = `
@@ -100,7 +113,7 @@ function renderActivityMonthCalendar(opts) {
     if (opts.onMonthChange) opts.onMonthChange(next);
   }));
   box.querySelectorAll("[data-cal-day]").forEach(cell => cell.addEventListener("click", (e) => {
-    if (e.target.closest("[data-cal-activity]")) return;
+    if (e.target.closest("[data-cal-activity], [data-cal-op]")) return;
     if (opts.onSelectDate) opts.onSelectDate(cell.dataset.calDay);
   }));
   box.querySelectorAll("[data-cal-activity]").forEach(btn => btn.addEventListener("click", (e) => {
@@ -108,5 +121,11 @@ function renderActivityMonthCalendar(opts) {
     const id = Number(btn.dataset.calActivity);
     const item = items.find(x => Number(x.activity_id != null ? x.activity_id : x.id) === id);
     if (item && opts.onSelectActivity) opts.onSelectActivity(item);
+  }));
+  box.querySelectorAll("[data-cal-op]").forEach(btn => btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const id = Number(btn.dataset.calOpId);
+    const item = items.find(x => Number(x.activity_id != null ? x.activity_id : x.id) === id);
+    if (item && opts.onAction) opts.onAction(item, btn.dataset.calOp);
   }));
 }

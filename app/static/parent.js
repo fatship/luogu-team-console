@@ -463,16 +463,6 @@ function parentActStatusTag(status, label) {
 }
 
 function parentActCard(a) {
-  const leaveForm = a.can_leave ? `
-    <div class="act-leave-actions">
-      <select class="act-leave-type" data-leave-type="${a.activity_id}">
-        <option value="sick_leave" ${a.my_status === "sick_leave" ? "selected" : ""}>病假</option>
-        <option value="personal_leave" ${a.my_status === "personal_leave" ? "selected" : ""}>事假</option>
-      </select>
-      <input class="act-leave-note" data-leave-note="${a.activity_id}" placeholder="请假说明（可选）" maxlength="200" value="${esc(a.my_status === "personal_leave" || a.my_status === "sick_leave" ? (a.note || "") : "")}" />
-      <button class="mini primary" type="button" data-leave-submit="${a.activity_id}">${a.source === "parent" ? "修改请假" : "提交请假"}</button>
-      ${a.can_cancel_leave ? `<button class="mini danger" type="button" data-leave-cancel="${a.activity_id}">撤销请假</button>` : ""}
-    </div>` : (a.leave_editable ? "" : `<div class="hint act-deadline-hint">请假修改截止：${esc(fmtTime(a.leave_deadline_at))}（活动开始前 30 分钟）</div>`);
   return `
     <div class="act-parent-item">
       <div class="act-parent-head">
@@ -489,49 +479,58 @@ function parentActCard(a) {
         ${a.note ? ` · 说明：${esc(a.note)}` : ""}
         ${a.ip_address ? ` · 签到 IP ${esc(a.ip_address)}` : ""}
       </div>
-      ${leaveForm}
+      ${!a.leave_editable && a.leave_deadline_at ? `<div class="hint act-deadline-hint">请假修改截止：${esc(fmtTime(a.leave_deadline_at))}（活动开始前 30 分钟）</div>` : ""}
     </div>`;
 }
 
-function bindParentLeaveActions(root) {
-  (root || document).querySelectorAll("[data-leave-submit]").forEach(btn => {
-    if (btn.dataset.bound) return;
-    btn.dataset.bound = "1";
-    btn.addEventListener("click", async () => {
-      const id = Number(btn.dataset.leaveSubmit);
-      const status = document.querySelector(`[data-leave-type="${id}"]`)?.value || "sick_leave";
-      const note = (document.querySelector(`[data-leave-note="${id}"]`)?.value || "").trim();
-      btn.disabled = true;
-      try {
-        const data = await api(`/activities/${id}/leave`, {
-          method: "POST",
-          body: JSON.stringify({ status, note }),
-        });
-        toast(data.message || "请假已提交");
-        await loadParentActivities();
-      } catch (e) {
-        alert(e.message || "请假提交失败");
-        btn.disabled = false;
-      }
+function parentCalendarActions(a) {
+  const ops = [];
+  if (a.can_leave) {
+    ops.push({
+      label: "事假", action: "leave:personal_leave",
+      cls: a.my_status === "personal_leave" ? "primary" : "",
+      title: a.source === "parent" ? "修改为事假" : "提交事假",
     });
-  });
-  (root || document).querySelectorAll("[data-leave-cancel]").forEach(btn => {
-    if (btn.dataset.bound) return;
-    btn.dataset.bound = "1";
-    btn.addEventListener("click", async () => {
-      const id = Number(btn.dataset.leaveCancel);
-      if (!confirm("确认撤销这条请假？撤销后状态恢复为待处理。")) return;
-      btn.disabled = true;
-      try {
-        const data = await api(`/activities/${id}/leave`, { method: "DELETE" });
-        toast(data.message || "已撤销请假");
-        await loadParentActivities();
-      } catch (e) {
-        alert(e.message || "撤销失败");
-        btn.disabled = false;
-      }
+    ops.push({
+      label: "病假", action: "leave:sick_leave",
+      cls: a.my_status === "sick_leave" ? "primary" : "",
+      title: a.source === "parent" ? "修改为病假" : "提交病假",
     });
-  });
+  }
+  if (a.can_cancel_leave) {
+    ops.push({ label: "撤销", action: "cancel", cls: "danger", title: "撤销请假，恢复待处理" });
+  }
+  return ops;
+}
+
+async function parentCalendarAction(a, action) {
+  if (action.startsWith("leave:")) {
+    if (!a.can_leave) { toast("请假时间已截止或状态不可修改"); await loadParentActivities(); return; }
+    const status = action.slice(6);
+    try {
+      const data = await api(`/activities/${a.activity_id}/leave`, {
+        method: "POST", body: JSON.stringify({ status, note: "" }),
+      });
+      toast(data.message || "请假已提交");
+      await loadParentActivities();
+    } catch (e) {
+      alert(e.message || "请假提交失败");
+      await loadParentActivities();
+    }
+    return;
+  }
+  if (action === "cancel") {
+    if (!a.can_cancel_leave) { toast("撤销时间已截止或状态不可修改"); await loadParentActivities(); return; }
+    if (!confirm("确认撤销这条请假？撤销后状态恢复为待处理。")) return;
+    try {
+      const data = await api(`/activities/${a.activity_id}/leave`, { method: "DELETE" });
+      toast(data.message || "已撤销请假");
+      await loadParentActivities();
+    } catch (e) {
+      alert(e.message || "撤销失败");
+      await loadParentActivities();
+    }
+  }
 }
 
 function renderParentActivityCalendar() {
@@ -544,6 +543,12 @@ function renderParentActivityCalendar() {
     selectedDate: PARENT_CAL_DAY,
     onMonthChange(m) { PARENT_CAL_MONTH = m; renderParentActivityCalendar(); },
     onSelectDate(day) { PARENT_CAL_DAY = day; renderParentActivityCalendar(); renderParentActivityDay(); },
+    actions(a) { return parentCalendarActions(a); },
+    footNote(a) {
+      if (!a.leave_editable) return "请假已截止";
+      return a.my_status_label || "";
+    },
+    onAction(a, action) { parentCalendarAction(a, action); },
     onSelectActivity(item) {
       PARENT_CAL_DAY = item.activity_date;
       PARENT_CAL_MONTH = (item.activity_date || "").slice(0, 7);
@@ -564,7 +569,6 @@ function renderParentActivityDay() {
   box.innerHTML = items.length
     ? items.map(parentActCard).join("")
     : `<div class="hint">${day ? "这一天没有兴趣组活动。" : "暂无活动。"}</div>`;
-  bindParentLeaveActions(box);
 }
 
 function renderParentActivities(items) {
@@ -575,7 +579,6 @@ function renderParentActivities(items) {
   box.innerHTML = items.length
     ? items.map(parentActCard).join("")
     : `<div class="hint">孩子所在兴趣组暂无活动记录。</div>`;
-  bindParentLeaveActions(box);
 }
 
 async function loadParentActivities() {
