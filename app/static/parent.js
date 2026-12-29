@@ -473,7 +473,7 @@ function parentActCard(a) {
         ${parentActStatusTag(a.my_status, a.my_status_label)}
       </div>
       <div class="hint">
-        ${esc(a.activity_date)} ${esc(a.start_time)} · 时长 ${a.duration_minutes} 分钟 · 签到有效 ${a.checkin_minutes || 15} 分钟
+        ${esc(a.activity_date)} ${esc(a.start_time)} · 时长 ${a.duration_minutes} 分钟 · 签到截止（活动结束）${esc(fmtTime(a.checkin_deadline_at))}
         ${a.leave_deadline_at ? ` · 请假截止 ${esc(fmtTime(a.leave_deadline_at))}` : ""}
         ${a.source_label ? ` · ${esc(a.source_label)}` : ""}
         ${a.note ? ` · 说明：${esc(a.note)}` : ""}

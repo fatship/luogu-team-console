@@ -1971,8 +1971,8 @@ function renderActivityPending(list) {
     <div class="activity-pending-item">
       <div>
         <b>${esc(a.title)}</b>
-        <span class="hint-inline">${esc(a.group_name)} · ${esc(a.activity_date)} ${esc(a.start_time)} · 签到有效 ${a.checkin_minutes} 分钟</span>
-        <div class="hint">截止时间：${esc(actTime(a.checkin_deadline_at))}</div>
+        <span class="hint-inline">${esc(a.group_name)} · ${esc(a.activity_date)} ${esc(a.start_time)} · 活动时长 ${a.duration_minutes} 分钟</span>
+        <div class="hint">签到截止（活动结束）：${esc(actTime(a.checkin_deadline_at))}</div>
       </div>
       <span class="hint-inline">请在上方月历内点击「立即签到」</span>
     </div>`).join("");
@@ -2060,7 +2060,7 @@ function renderStudentActivityDay() {
     return `<div class="activity-pending-item">
       <div>
         <b>${esc(a.title)}</b> ${actStatusTag(a.status, a.status_label)}
-        <div class="hint">${esc(a.group_name)} · ${esc(a.activity_date)} ${esc(a.start_time)} · 时长 ${a.duration_minutes || 90} 分钟 · 签到有效 ${a.checkin_minutes || 15} 分钟</div>
+        <div class="hint">${esc(a.group_name)} · ${esc(a.activity_date)} ${esc(a.start_time)} · 时长 ${a.duration_minutes || 90} 分钟 · 开始时间起自动开放签到，活动结束前有效</div>
         ${extra ? `<div class="hint">${extra}</div>` : ""}
         ${a.checkin_deadline_at && a.status === "pending" ? `<div class="hint">签到截止：${esc(actTime(a.checkin_deadline_at))}</div>` : ""}
       </div>
@@ -2078,7 +2078,7 @@ function openActivityPopup(item) {
     <div class="act-popup-info">
       <div class="act-popup-title">${esc(item.title)}</div>
       <div class="hint">${esc(item.group_name)} · ${esc(item.activity_date)} ${esc(item.start_time)} · 活动时长 ${item.duration_minutes} 分钟</div>
-      <div class="hint">签到有效 ${item.checkin_minutes} 分钟，截止 ${esc(actTime(item.checkin_deadline_at))}</div>
+      <div class="hint">活动开始自动开放签到，签到截止（活动结束）：${esc(actTime(item.checkin_deadline_at))}</div>
     </div>
     <label class="act-popup-label" for="actMacInput">主机 MAC 地址（可选）</label>
     <input id="actMacInput" placeholder="如 00:1A:2B:3C:4D:5E，可留空由服务器自动识别" autocomplete="off" />

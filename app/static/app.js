@@ -96,7 +96,7 @@ function fmtTime(dt) {
   const iso = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw + "Z";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return raw;
-  return d.toLocaleString("zh-CN", { hour12: false });
+  return d.toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
 }
 function fmtDate(dt) {
   if (!dt) return "—";
@@ -1190,6 +1190,7 @@ async function openGroupDashboard(id, name, tab = "learn") {
   panel.scrollIntoView({ behavior: "smooth", block: "start" });
   if (_currentGroupId !== id) {
     _activityDetail = null;
+    _actDetailOpen = false;
     _matrixRange = { start: "", end: "" };
     stopActivityPoll();
   }
@@ -1237,6 +1238,7 @@ let _activityPollTimer = null;
 let _actViewMode = "list";   // list | calendar
 let _actCalMonth = "";
 let _actTopMode = "create";  // create | matrix（并列切换，互斥显示）
+let _actDetailOpen = false;  // 单次活动签到明细是否展开
 let _matrixRange = { start: "", end: "" };
 
 function stopActivityPoll() {
@@ -1253,7 +1255,7 @@ function actLocalTime(dt) {
   if (!dt) return "—";
   const d = new Date(dt);
   if (Number.isNaN(d.getTime())) return String(dt);
-  return d.toLocaleString("zh-CN", { hour12: false });
+  return d.toLocaleString("zh-CN", { hour12: false, timeZone: "Asia/Shanghai" });
 }
 
 function checkinStatusTag(status) {
@@ -1293,10 +1295,9 @@ function renderGroupActivities() {
         <input type="date" id="actDate" value="${todayStr}" />
         <input type="time" id="actTime" value="14:00" />
         <span>持续</span><input type="number" id="actDuration" value="90" min="5" max="1440" style="width:76px" /><span>分钟</span>
-        <span>签到有效</span><input type="number" id="actCheckinMinutes" value="15" min="1" max="480" style="width:66px" /><span>分钟</span>
         <button class="mini primary" id="actCreateBtn" type="button">＋ 新建活动</button>
       </div>
-      <div class="hint">活动建立后<b>学生与家长端立即可见</b>（月历视图）。家长请假、修改与撤销须在<b>活动开始前 30 分钟</b>截止；学生到达设定开始时间自动开放签到，签到窗口为开始时间起 N 分钟，记录访问服务器的 IP 与 MAC。</div>
+      <div class="hint">活动建立后<b>学生与家长端立即可见</b>（月历视图）。家长请假、修改与撤销须在<b>活动开始前 30 分钟</b>截止；到达设定开始时间<b>自动开放签到</b>，至活动结束时间（开始时间 + 持续时长）前有效，结束后自动失效，记录访问服务器的 IP 与 MAC。</div>
     </div>
     <div class="panel ${_actTopMode === "matrix" ? "" : "hidden"}" id="actMatrixPanel">
       <h3 style="margin:0 0 10px;font-size:14px">签到矩阵 <span class="hint-inline" id="matrixRangeHint"></span>
@@ -1326,17 +1327,14 @@ function renderGroupActivities() {
           </div>
           <div class="spacer"></div>
           <div class="btn-row">
-            <button class="mini" data-act-action="view" data-id="${a.id}">签到明细</button>
-            <button class="mini danger" data-act-action="delete" data-id="${a.id}">删除</button>
-            ${a.status !== "closed" ? `<input type="number" class="act-minutes" data-id="${a.id}" value="${a.checkin_minutes || 15}" min="1" max="480" title="签到有效分钟数" style="width:66px" />
-            <button class="mini primary" data-act-action="start" data-id="${a.id}">${a.status === "open" ? "重新设置签到" : "设置签到窗口"}</button>
-            <button class="mini danger" data-act-action="close" data-id="${a.id}">结束签到</button>` : ""}
+            <button class="mini ${_actDetailOpen && _activityDetail?.activity?.id === a.id ? "primary" : ""}" data-act-action="view" data-id="${a.id}">${_actDetailOpen && _activityDetail?.activity?.id === a.id ? "关闭签到明细" : "显示签到明细"}</button>
           </div>
         </div>`;
       }).join("") : `<div class="hint">暂无活动。先在上方新建一场活动。</div>`}</div>
     </div>
-    <div class="panel hidden" id="actDetailPanel">
+    <div class="panel ${_actDetailOpen ? "" : "hidden"}" id="actDetailPanel">
       <h3 style="margin:0 0 10px;font-size:14px">单次活动签到明细 <button class="mini" id="actRefreshBtn" type="button">刷新</button>
+        <button class="mini danger" id="actDetailDelete" type="button">删除活动</button>
         <button class="mini" id="actDetailClose" type="button">收起</button></h3>
       <div id="actDetailMeta" class="hint"></div>
       <div class="table-wrap" style="margin-top:10px">
@@ -1348,7 +1346,7 @@ function renderGroupActivities() {
     </div>`;
   bindActivityPanel();
   if (_actViewMode === "calendar") renderAdminActivityCalendar();
-  if (_activityDetail) renderActivityDetail(_activityDetail);
+  if (_actDetailOpen && _activityDetail) renderActivityDetail(_activityDetail);
   if (_actTopMode === "matrix") loadActivityMatrix();
 }
 
@@ -1367,7 +1365,6 @@ function bindActivityPanel() {
       activity_date: $("#actDate").value,
       start_time: $("#actTime").value,
       duration_minutes: Number($("#actDuration").value || 90),
-      checkin_minutes: Number($("#actCheckinMinutes").value || 15),
     };
     if (!payload.activity_date || !payload.start_time) { toast("请填写日期和开始时间"); return; }
     const data = await api(`/groups/${_currentGroupId}/activities`, {
@@ -1378,40 +1375,38 @@ function bindActivityPanel() {
   });
   $$("[data-act-action]").forEach(btn => btn.addEventListener("click", async () => {
     const id = Number(btn.dataset.id);
-    const action = btn.dataset.actAction;
-    if (action === "view") { await loadActivityDetail(id); return; }
-    if (action === "delete") {
-      const item = (list => list.find(x => x.id === id))(_groupActivitiesData?.activities || []);
-      if (!confirm(`确定删除活动「${item?.title || id}」吗？该活动的全部签到记录与签到矩阵列也会一并删除，无法恢复。`)) return;
-      const data = await api(`/activities/${id}`, { method: "DELETE" });
-      toast(data.message || (data.ok ? "活动已删除" : "删除失败"));
-      if (data.ok) {
-        if (_activityDetail?.activity?.id === id) {
-          stopActivityPoll();
-          _activityDetail = null;
-          $("#actDetailPanel")?.classList.add("hidden");
-        }
-        await reloadGroupActivities();
-      }
+    if (btn.dataset.actAction !== "view") return;
+    if (_actDetailOpen && _activityDetail?.activity?.id === id) {
+      _actDetailOpen = false;
+      _activityDetail = null;
+      stopActivityPoll();
+      renderGroupActivities();
       return;
     }
-    if (action === "start") {
-      const mins = Number(document.querySelector(`.act-minutes[data-id="${id}"]`)?.value || 15);
-      const data = await api(`/activities/${id}/start-checkin`, {
-        method: "POST", body: JSON.stringify({ checkin_minutes: mins }),
-      });
-      toast(data.message || (data.ok ? "已开启签到" : "操作失败"));
-      if (data.ok) { await reloadGroupActivities(); await loadActivityDetail(id); }
-    } else if (action === "close") {
-      const data = await api(`/activities/${id}/close`, { method: "POST" });
-      toast(data.message || (data.ok ? "签到已结束" : "操作失败"));
-      if (data.ok) { await reloadGroupActivities(); await loadActivityDetail(id); }
-    }
+    _actDetailOpen = true;
+    await loadActivityDetail(id);
+    renderGroupActivities();
   }));
   $("#actRefreshBtn")?.addEventListener("click", () => _activityDetail && loadActivityDetail(_activityDetail.activity.id));
+  $("#actDetailDelete")?.addEventListener("click", async () => {
+    const id = _activityDetail?.activity?.id;
+    if (!id) return;
+    const item = (_groupActivitiesData?.activities || []).find(x => x.id === id);
+    if (!confirm(`确定删除活动「${item?.title || id}」吗？该活动的全部签到记录与签到矩阵列也会一并删除，无法恢复。`)) return;
+    const data = await api(`/activities/${id}`, { method: "DELETE" });
+    toast(data.message || (data.ok ? "活动已删除" : "删除失败"));
+    if (data.ok) {
+      stopActivityPoll();
+      _activityDetail = null;
+      _actDetailOpen = false;
+      await reloadGroupActivities();
+    }
+  });
   $("#actDetailClose")?.addEventListener("click", () => {
-    $("#actDetailPanel").classList.add("hidden");
+    _actDetailOpen = false;
+    _activityDetail = null;
     stopActivityPoll();
+    renderGroupActivities();
   });
   $("#matrixRefreshBtn")?.addEventListener("click", () => loadActivityMatrix());
   $("#matrixApplyBtn")?.addEventListener("click", () => {
@@ -1457,7 +1452,7 @@ function renderActivityDetail(data) {
     `<b>${esc(a.title)}</b> ${activityStatusTag(a.status)} · ${esc(a.activity_date)} ${esc(a.start_time)} · ` +
     `已签到 ${c.present || 0} / ${c.total || 0} · 事假 ${c.personal_leave || 0} · 病假 ${c.sick_leave || 0} · 未请假 ${c.unexcused || 0} · 待处理 ${c.pending || 0}` +
     (a.leave_deadline_at ? ` · 请假截止 ${esc(actLocalTime(a.leave_deadline_at))}` : "") +
-    (a.checkin_deadline_at ? ` · 签到截止 ${esc(actLocalTime(a.checkin_deadline_at))}` : "");
+    (a.checkin_deadline_at ? ` · 签到截止（活动结束）${esc(actLocalTime(a.checkin_deadline_at))}` : "");
 
   const closed = a.status === "closed";
   $("#actCheckinBody").innerHTML = (data.checkins || []).map(row => `

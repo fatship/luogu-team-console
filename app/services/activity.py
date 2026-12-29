@@ -40,9 +40,9 @@ ACTIVITY_STATUS_LABELS = {
     "closed": "已结束",
 }
 TEACHER_ABSENCE_STATUSES = ("personal_leave", "sick_leave", "unexcused")
-# v0.20.0：家长请假/修改/撤销在活动开始前 30 分钟截止；签到默认有效 15 分钟
+# v0.20.0：家长请假/修改/撤销在活动开始前 30 分钟截止；签到窗口 = 活动全程（开始~结束）
 LEAVE_CUTOFF_MINUTES = 30
-CHECKIN_DEFAULT_MINUTES = 15
+CHECKIN_DEFAULT_MINUTES = 90  # 兼容旧字段默认值，实际以 duration_minutes 为准
 
 
 def client_ip(request: Request) -> str:
@@ -200,21 +200,26 @@ def leave_editable(a: GroupActivity, now: Optional[datetime] = None) -> bool:
     return (now or utc_naive_now()) <= dl
 
 
-def checkin_window_utc(a: GroupActivity) -> tuple[Optional[datetime], Optional[datetime]]:
-    """学生可签到窗口：活动开始时间 ~ 开始时间 + checkin_minutes。"""
+def activity_end_utc(a: GroupActivity) -> Optional[datetime]:
+    """活动结束时间：开始时间 + duration_minutes（UTC naive）。"""
     start = activity_start_utc(a)
     if start is None:
-        return None, None
-    minutes = int(a.checkin_minutes or CHECKIN_DEFAULT_MINUTES)
-    return start, start + timedelta(minutes=minutes)
+        return None
+    return start + timedelta(minutes=max(1, int(a.duration_minutes or 90)))
+
+
+def checkin_window_utc(a: GroupActivity) -> tuple[Optional[datetime], Optional[datetime]]:
+    """学生可签到窗口：活动开始时间 ~ 活动结束时间（开始 + duration_minutes）。"""
+    return activity_start_utc(a), activity_end_utc(a)
 
 
 async def sync_activity_status(session) -> tuple[int, int]:
-    """按活动时间自动开放签到并自动结束过期签到（幂等）。
+    """按活动时间自动开放签到并在活动结束时自动失效（幂等）。
 
-    - draft 且已到活动开始时间 → open，写入签到窗口（已有值则不覆盖）；
-    - open 且超过签到截止时间 → closed。
-    教师仍可手动提前开启 / 结束；学生签到另受「不早于活动开始时间」约束。
+    - draft 且已到活动开始时间 → open，签到窗口写入 [开始, 结束]；
+    - draft 且已过活动结束时间 → closed（历史活动不滞留 draft）；
+    - open 且已到/超过活动结束时间 → closed，签到失效。
+    教师无需手动开启或结束签到；学生签到另受「不早于开始时间、不晚于结束时间」约束。
     返回 (自动开放数, 自动结束数)。
     """
     now = utc_naive_now()
@@ -227,22 +232,20 @@ async def sync_activity_status(session) -> tuple[int, int]:
     ).all()
     opened = closed = 0
     for a in rows:
-        start = activity_start_utc(a)
-        if a.status == "draft" and start is not None and now >= start:
+        start, end = checkin_window_utc(a)
+        if start is None or end is None:
+            continue
+        # 统一签到截止为活动结束时间（兼容旧 checkin_minutes 口径）
+        a.checkin_started_at = a.checkin_started_at or start
+        a.checkin_deadline_at = end
+        if now >= end:
+            if a.status != "closed":
+                a.status = "closed"
+                a.closed_at = now
+                closed += 1
+        elif a.status == "draft" and now >= start:
             a.status = "open"
-            a.checkin_started_at = a.checkin_started_at or start
-            if a.checkin_deadline_at is None:
-                _, end = checkin_window_utc(a)
-                a.checkin_deadline_at = end
             opened += 1
-        elif (
-            a.status == "open"
-            and a.checkin_deadline_at is not None
-            and now > to_utc_naive(a.checkin_deadline_at)
-        ):
-            a.status = "closed"
-            a.closed_at = now
-            closed += 1
     if opened or closed:
         await session.commit()
     return opened, closed

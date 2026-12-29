@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -28,7 +28,7 @@ from ..models import (
 from ..services import activity as activity_service
 from ..services import auth as auth_service
 from ..services import parents as parent_service
-from ..services.clock import CHINA_TZ, to_china, to_utc_naive, utc_naive_now
+from ..services.clock import to_china, utc_naive_now
 
 router = APIRouter(tags=["activities"])
 
@@ -46,7 +46,8 @@ class ActivityIn(BaseModel):
     activity_date: str = Field(min_length=10, max_length=10)  # YYYY-MM-DD
     start_time: str = Field(min_length=5, max_length=5)  # HH:MM
     duration_minutes: int = Field(default=90, ge=5, le=1440)
-    checkin_minutes: int = Field(default=activity_service.CHECKIN_DEFAULT_MINUTES, ge=1, le=480)
+    # 兼容旧客户端字段；签到窗口统一为活动全程，以 duration_minutes 为准
+    checkin_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
 
 
 class StartCheckinIn(BaseModel):
@@ -146,8 +147,10 @@ async def _counts(session: AsyncSession, activity_id: int) -> dict:
 
 async def _activity_out(session: AsyncSession, a: GroupActivity, with_counts: bool = True) -> dict:
     start_utc = activity_service.activity_start_utc(a)
+    end_utc = activity_service.activity_end_utc(a)
     leave_dl = activity_service.leave_deadline_utc(a)
     start_at = to_china(start_utc).isoformat() if start_utc else None
+    end_at = to_china(end_utc).isoformat() if end_utc else None
     leave_deadline = to_china(leave_dl).isoformat() if leave_dl else None
     out = {
         "id": a.id,
@@ -159,12 +162,13 @@ async def _activity_out(session: AsyncSession, a: GroupActivity, with_counts: bo
         "status": a.status,
         "status_label": activity_service.ACTIVITY_STATUS_LABELS.get(a.status, a.status),
         "start_at": start_at,
-        "checkin_minutes": a.checkin_minutes,
+        "end_at": end_at,
+        "checkin_minutes": a.duration_minutes,
         "checkin_start_at": _beijing_iso(a.checkin_started_at) or start_at,
-        "checkin_deadline_at": _iso(a.checkin_deadline_at),
+        "checkin_deadline_at": _beijing_iso(a.checkin_deadline_at) or end_at,
         "leave_deadline_at": leave_deadline,
         "leave_editable": activity_service.leave_editable(a),
-        "closed_at": _iso(a.closed_at),
+        "closed_at": _beijing_iso(a.closed_at),
         "created_at": _iso(a.created_at),
         "server_time": activity_service.china_now_str(),
     }
@@ -252,10 +256,14 @@ async def create_group_activity(
         activity_date=payload.activity_date,
         start_time=payload.start_time,
         duration_minutes=payload.duration_minutes,
-        checkin_minutes=payload.checkin_minutes,
+        checkin_minutes=payload.duration_minutes,
         status="draft",
         created_by=getattr(request.state, "admin_id", None),
     )
+    start_utc = activity_service.activity_start_utc(a)
+    end_utc = activity_service.activity_end_utc(a)
+    a.checkin_started_at = start_utc
+    a.checkin_deadline_at = end_utc
     session.add(a)
     await session.flush()
     # 建立活动即生成全体组员名册：学生/家长端立即可见，家长可提前请假
@@ -302,31 +310,14 @@ async def start_checkin(
 ):
     a = await _get_activity(session, activity_id)
     await _admin_group(session, a.group_id, getattr(request.state, "admin_id", 0))
-    if a.status == "closed":
-        raise HTTPException(status_code=400, detail="该活动签到已结束，无法再次开启")
-    now = utc_naive_now()
-    start = activity_service.activity_start_utc(a)
-    a.checkin_minutes = payload.checkin_minutes
+    # 兼容旧接口：签到已完全按活动时间自动开放/失效，无需手动设置窗口
     await activity_service.ensure_checkins(session, a)
-    if start is not None and now < start:
-        # 早于活动开始时间：预约签到窗口，到点由 sync_activity_status 自动开放
-        a.status = "draft"
-        a.checkin_started_at = start
-        a.checkin_deadline_at = start + timedelta(minutes=payload.checkin_minutes)
-        msg = (
-            f"已设置签到窗口，活动开始时间（{a.activity_date} {a.start_time}）起 "
-            f"{payload.checkin_minutes} 分钟内学生可签到"
-        )
-    else:
-        a.status = "open"
-        a.checkin_started_at = now
-        a.checkin_deadline_at = now + timedelta(minutes=payload.checkin_minutes)
-        msg = f"已开启签到，{payload.checkin_minutes} 分钟内有效"
-    await session.commit()
+    await activity_service.sync_activity_status(session)
+    await session.refresh(a)
     return {
         "ok": True,
         "activity": await _activity_out(session, a),
-        "message": msg,
+        "message": "签到按活动时间自动开放，活动结束时间前有效",
     }
 
 
@@ -577,7 +568,8 @@ async def student_pending_activities(
             "activity_date": a.activity_date,
             "start_time": a.start_time,
             "duration_minutes": a.duration_minutes,
-            "checkin_minutes": a.checkin_minutes,
+            "checkin_minutes": a.duration_minutes,
+            "end_at": _beijing_iso(activity_service.activity_end_utc(a)),
             "start_at": to_china(start).isoformat() if start else None,
             "checkin_deadline_at": _beijing_iso(a.checkin_deadline_at),
         })
@@ -631,7 +623,8 @@ async def student_activity_history(
             "status_label": activity_service.STATUS_LABELS.get(status, status),
             "source": c.source if c else "",
             "start_at": _beijing_iso(activity_service.activity_start_utc(a)),
-            "checkin_minutes": a.checkin_minutes,
+            "checkin_minutes": a.duration_minutes,
+            "end_at": _beijing_iso(activity_service.activity_end_utc(a)),
             "checkin_deadline_at": _beijing_iso(a.checkin_deadline_at),
             "checkin_at": _beijing_iso(c.checkin_at) if c else None,
             "ip_address": (c.ip_address or "") if c else "",
@@ -656,16 +649,16 @@ async def student_checkin(
     await activity_service.sync_activity_status(session)
     await session.refresh(a)
     now = utc_naive_now()
-    start = activity_service.activity_start_utc(a)
+    start, end = activity_service.checkin_window_utc(a)
     if start is not None and now < start:
         raise HTTPException(
             status_code=400,
             detail=f"活动尚未开始，{a.activity_date} {a.start_time} 起可签到",
         )
+    if end is not None and now >= end:
+        raise HTTPException(status_code=400, detail="活动已结束，签到已失效")
     if a.status != "open":
         raise HTTPException(status_code=400, detail="当前活动未开启签到或已结束")
-    if a.checkin_deadline_at and now > to_utc_naive(a.checkin_deadline_at):
-        raise HTTPException(status_code=400, detail="已超过签到有效时间")
     if not await _is_group_member(session, a.group_id, uid):
         raise HTTPException(status_code=403, detail="你不是该兴趣组成员，无法签到")
 
@@ -774,7 +767,8 @@ async def parent_activities(
             "status": a.status,
             "status_label": activity_service.ACTIVITY_STATUS_LABELS.get(a.status, a.status),
             "start_at": _beijing_iso(activity_service.activity_start_utc(a)),
-            "checkin_minutes": a.checkin_minutes,
+            "checkin_minutes": a.duration_minutes,
+            "end_at": _beijing_iso(activity_service.activity_end_utc(a)),
             "checkin_deadline_at": _beijing_iso(a.checkin_deadline_at),
             "leave_deadline_at": activity_service.leave_deadline_china_iso(a),
             "leave_editable": editable,

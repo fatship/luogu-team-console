@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=76" />
+  <link rel="stylesheet" href="/assets/styles.css?v=77" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -328,7 +328,7 @@
     <section class="page hidden" id="tab-activities">
       <section class="panel">
         <h2>兴趣组活动月历 <span class="hint-inline" id="activityPendingSummary"></span></h2>
-        <div class="hint">老师建立活动后即在此月历中显示。到达活动开始时间，月历中对应活动下方会出现「立即签到」按钮，签到记录你访问服务器的 IP 地址与主机 MAC（优先由服务器 ARP 自动识别，可手动补充）。若无法签到，请家长在家长中心月历内代请假。</div>
+        <div class="hint">老师建立活动后即在此月历中显示。到达活动开始时间，月历中对应活动下方会出现「立即签到」按钮，签到至活动结束时间（开始时间 + 活动时长）前有效，结束后自动失效；签到记录你访问服务器的 IP 地址与主机 MAC（优先由服务器 ARP 自动识别，可手动补充）。若无法签到，请家长在家长中心月历内代请假。</div>
         <div id="activityCalendar"></div>
         <div id="activityPendingBox" class="activity-pending-box" style="margin-top:12px"></div>
       </section>
@@ -370,7 +370,7 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/activity_calendar.js?v=76"></script>
-  <script src="/assets/student.js?v=76"></script>
+  <script src="/assets/activity_calendar.js?v=77"></script>
+  <script src="/assets/student.js?v=77"></script>
 </body>
 </html>

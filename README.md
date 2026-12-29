@@ -156,7 +156,7 @@
 - **活动建立即三端可见**：教师新建活动时即幂等生成全体兴趣组成员的 `pending` 名册；学生端与家长端按**课程表式月历**展示所在兴趣组的全部活动（周一为周起点、北京时间今天高亮、可按月上/下月切换、点击活动或日期查看详情），不再只显示待签到列表。三端共用公共渲染器 `app/static/activity_calendar.js`。
 - **签到/请假按钮直接放在月历内**：学生端在可签到活动格内显示「立即签到」；家长端在活动格内显示「事假 / 病假 / 撤销」（当前请假类型高亮），逾期自动隐藏并显示「请假已截止」。下方详情区与全部活动清单只做只读信息展示，不再重复放置操作按钮。
 - **家长请假与撤销**：家长端在活动开始前可提交事假/病假、修改请假说明、撤销请假（撤销后恢复 `pending`）；请假、修改、撤销统一在**活动开始前 30 分钟**截止（`LEAVE_CUTOFF_MINUTES=30`），截止后按钮隐藏并展示截止时间，方便教师上课统计。学生已签到或教师已登记出勤后家长不可再改。
-- **按开始时间自动开放签到**：活动按 `activity_date + start_time`（北京时间）自动由 `draft` 转为 `open`，并按 `checkin_minutes`（默认 15 分钟，教师可设）计算签到截止并自动 `closed`；学生未到开始时间不能签到（接口返回 400「活动尚未开始」）。
+- **按开始时间自动开放签到、活动结束自动失效**：活动按 `activity_date + start_time`（北京时间）自动由 `draft` 转为 `open`；签到窗口即**活动全程**（开始时间 ~ 开始时间 + `duration_minutes`），到达活动结束时间自动 `closed`、签到失效，教师无需手动开启或结束签到。学生未到开始时间不能签到（400「活动尚未开始」），活动结束后不能签到（400「活动已结束，签到已失效」）。教师端活动列表每项仅保留一个「显示/关闭签到明细」切换按钮，删除活动入口放在展开的明细面板内。
 - **签到记录访问服务器 IP**：优先 `X-Forwarded-For`，其次 `X-Real-IP`，再退回 `request.client.host`；同时尝试 ARP 反查 MAC 或采用学生手动填写的 MAC。教师端签到明细、学生端活动历史、签到矩阵悬停提示均展示 IP。
 - **签到矩阵统计区间**：教师端「活动与签到」页顶部为「新建活动（左）｜签到矩阵（右）」并列切换，两者互斥显示（切到矩阵时隐藏新建活动表单，并自动加载矩阵）；可设定`统计开始日期`与`结束日期`并应用/清除，`GET /groups/{id}/activity-matrix?start_date=&end_date=` 按北京时间活动日期过滤，行=学生、列=活动，支持出勤次数统计与备注/IP 悬停查看。单次活动的「签到明细」（含缺席原因设置）仍由活动列表进入。
 - 本次无表结构变更（`app/db.py` 登记 `v0.20.0` 迁移占位）；时间计算统一收敛在 `app/services/activity.py`。
@@ -515,7 +515,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 - `GET /retired`（当前团队退队名单）、`POST /retired`（body `{student_ids, left_team}`，`left_team=true` 加入名单 / `false` 移出恢复）
 - `GET /groups`（兴趣组列表）、`POST /groups`（创建）、`GET /groups/{id}`（详情）、`PUT /groups/{id}`（编辑名称/颜色/成员）、`DELETE /groups/{id}`
 - `GET /groups/{id}/dashboard?low_days=`（虚拟班级学习状态：做题数/活跃度/团队分布/难度/算法/趋势/需关注名单/成员内容评分）
-- `GET /groups/{id}/activities`、`POST /groups/{id}/activities`（活动列表/新建，body 含 `checkin_minutes`，v0.20.0 新建即生成全体名册并返回 `leave_deadline_at`/`leave_editable`）、`GET /api/activities/{id}`（签到明细）、`POST /api/activities/{id}/start-checkin`、`POST /api/activities/{id}/close`、`DELETE /api/activities/{id}`（删除活动及全部签到明细，v0.16.1）、`PUT /api/activities/{id}/checkins/{checkin_id}`、`PUT /api/activities/{id}/absences`、`GET /groups/{id}/activity-matrix?start_date=&end_date=`（签到矩阵，v0.20.0 支持统计日期区间）
+- `GET /groups/{id}/activities`、`POST /groups/{id}/activities`（活动列表/新建，body 含 `title`/`activity_date`/`start_time`/`duration_minutes`，`checkin_minutes` 仅为兼容旧客户端保留；新建即生成全体名册并返回 `leave_deadline_at`/`leave_editable`/`end_at`/`checkin_deadline_at`）、`GET /api/activities/{id}`（签到明细）、`POST /api/activities/{id}/start-checkin`（兼容旧接口，仅同步自动状态）、`POST /api/activities/{id}/close`（兼容旧接口，可提前结束）、`DELETE /api/activities/{id}`（删除活动及全部签到明细，v0.16.1）、`PUT /api/activities/{id}/checkins/{checkin_id}`、`PUT /api/activities/{id}/absences`、`GET /groups/{id}/activity-matrix?start_date=&end_date=`（签到矩阵，v0.20.0 支持统计日期区间）
 - 学生端活动接口：`GET /api/student/activities/pending`（仅返回已到开始时间且未截止的活动）、`GET /api/student/activities`（所在兴趣组全部活动，供月历展示，附本人状态/IP/MAC/截止时间）、`POST /api/student/activities/{id}/checkin`（body `{mac_address}`，仅活动开始时间后允许，记录访问服务器 IP/MAC）
 - 家长端活动接口：`GET /api/parent/activities`（孩子所在兴趣组全部活动，附 `leave_deadline_at`/`leave_editable`/`can_leave`/`can_cancel_leave`）、`POST /api/parent/activities/{id}/leave`（body `{status: sick_leave|personal_leave, note}`，提交或修改请假，须在活动开始前 30 分钟完成）、`DELETE /api/parent/activities/{id}/leave`（撤销请假，同样受 30 分钟截止约束）
 - `GET /groups/{id}/luogu-contests`、`POST /groups/{id}/luogu-contests/sync?scope=month|quarter|year|3years`（兴趣组官方比赛参与情况与同步，只处理已结束比赛，已有名次不重复查询；兼容 `months=1|3|12|36`）
