@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..luogu.client import LuoguClient
 from ..models import Member, Problem, Student, Submission, Team
+from . import luogu_credentials as credential_service
 from .clock import to_china
 
 # 洛谷 difficulty 数值 -> 中文难度档位与展示颜色（官方 0-8 档）
@@ -45,6 +46,82 @@ def difficulty_color(d: Optional[int]) -> str:
     if d is None:
         return DIFFICULTY_LEVELS[0][1]
     return DIFFICULTY_LEVELS.get(int(d), DIFFICULTY_LEVELS[0])[1]
+
+
+async def ensure_completed_difficulty(
+    session: AsyncSession,
+    member_ids: list[int],
+    start: datetime,
+    end: datetime,
+    luogu_uid: int = 0,
+) -> dict:
+    """补全指定月份内已完成题目的难度（本地缺失时从洛谷题目详情拉取并入库）。
+
+    学生端与家长端共用，避免两处逻辑漂移。返回 total / fetched / missing。
+    """
+    if not member_ids:
+        return {"total": 0, "fetched": 0, "missing": 0}
+    pids = [
+        r[0]
+        for r in (
+            await session.execute(
+                select(Submission.pid)
+                .where(
+                    Submission.member_id.in_(member_ids),
+                    Submission.submit_time >= start,
+                    Submission.submit_time < end,
+                    Submission.pid != "",
+                    (Submission.score >= 100) | (Submission.status == 12),
+                )
+                .distinct()
+            )
+        ).all()
+    ]
+    if not pids:
+        return {"total": 0, "fetched": 0, "missing": 0}
+
+    existing = {
+        p.pid: p
+        for p in (
+            await session.scalars(select(Problem).where(Problem.pid.in_(pids)))
+        ).all()
+    }
+    missing = [
+        pid for pid in pids if pid not in existing or existing[pid].difficulty is None
+    ]
+    fetched = 0
+    if missing:
+        client = await credential_service.client_for_student(
+            session, int(luogu_uid or 0)
+        )
+        try:
+            for pid in missing:
+                try:
+                    detail = await client.get_problem(pid)
+                except Exception:  # noqa: BLE001 单题失败不影响其余题目
+                    continue
+                difficulty = detail.get("difficulty")
+                title = detail.get("title") or detail.get("name") or ""
+                problem = existing.get(pid)
+                if problem is None:
+                    problem = Problem(pid=pid, title=title or pid, difficulty=difficulty)
+                    session.add(problem)
+                    existing[pid] = problem
+                else:
+                    if title and not problem.title:
+                        problem.title = title
+                    if difficulty is not None:
+                        problem.difficulty = difficulty
+                fetched += 1
+                await asyncio.sleep(0.05)
+            await session.commit()
+        finally:
+            await client.close()
+
+    still_missing = sum(
+        1 for pid in pids if existing.get(pid) is None or existing[pid].difficulty is None
+    )
+    return {"total": len(pids), "fetched": fetched, "missing": still_missing}
 
 
 async def ensure_tags(

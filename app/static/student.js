@@ -455,10 +455,31 @@ async function toggleDifficulty() {
   await loadCompleted(CURRENT_MONTH);
 }
 
+async function syncPractice() {
+  const btn = $("#syncPracticeBtn");
+  if (!btn || btn.disabled) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ 同步中…";
+  try {
+    const data = await api("/api/student/question-notes/sync", { method: "POST" });
+    toast(data.message || "同步完成");
+    // 新提交可能带来未评定难度的题目，允许本月重新补全
+    DIFFICULTY_FETCHED.delete(CURRENT_MONTH);
+    await loadCompleted(CURRENT_MONTH);
+  } catch (err) {
+    toast(err.message || "同步失败");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
 function bindCompleted() {
   $("#prevMonth").addEventListener("click", () => loadCompleted(shiftMonth(CURRENT_MONTH, -1)));
   $("#nextMonth").addEventListener("click", () => loadCompleted(shiftMonth(CURRENT_MONTH, 1)));
   $("#toggleDifficulty").addEventListener("click", toggleDifficulty);
+  $("#syncPracticeBtn")?.addEventListener("click", syncPractice);
   renderLegend();
 }
 

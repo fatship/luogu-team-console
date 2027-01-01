@@ -7,6 +7,20 @@ let CURRENT_MONTH = "";
 let CHILD = {};
 let NOTES_DATA = null;
 let NOTE_FILTER = "all";
+let SHOW_DIFFICULTY = true;
+const DIFFICULTY_FETCHED = new Set();
+
+const DIFFICULTY_LEGEND = [
+  ["暂无评定", "#94a3b8"],
+  ["入门", "#e74c3c"],
+  ["普及-", "#f39c12"],
+  ["普及", "#f1c40f"],
+  ["普及+/提高-", "#2ecc71"],
+  ["提高", "#1abc9c"],
+  ["提高+/省选-", "#3498db"],
+  ["省选/NOI-", "#9b59b6"],
+  ["NOI/NOI+/CTSC", "#2c3e7a"],
+];
 
 const RANK_METRICS = [
   { key: "solved", label: "累计做题", color: "#2563eb" },
@@ -74,6 +88,14 @@ function tint(hex, alpha) {
   const full = h.length === 3 ? h.split("").map(c => c + c).join("") : h;
   const n = parseInt(full, 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function renderLegend() {
+  const box = $("#difficultyLegend");
+  if (box) {
+    box.innerHTML = DIFFICULTY_LEGEND.map(([label, color]) =>
+      `<span class="cal-legend-item"><i style="background:${color}"></i>${esc(label)}</span>`).join("");
+  }
 }
 
 function currentMonth() {
@@ -192,13 +214,18 @@ function renderCalendar(month, days) {
       ? ` style="background:${tint(hardest.color, 0.16)};box-shadow:inset 0 3px 0 ${hardest.color}"`
       : "";
     const dayStyle = hardest ? ` style="color:${hardest.color}"` : "";
-    const list = items.map(it => `
+    const list = items.map(it => {
+      const showDiff = SHOW_DIFFICULTY && it.difficulty !== null && it.difficulty !== undefined;
+      const diff = showDiff
+        ? `<span class="cal-diff" style="background:${it.color}">${esc(it.band)}</span>`
+        : "";
+      return `
       <a class="cal-item" href="https://www.luogu.com.cn/problem/${encodeURIComponent(it.pid)}"
          target="_blank" rel="noopener"
          title="${esc(it.title || it.pid)} · 难度 ${esc(it.band || "未知")}">
-        <span>${esc(it.pid)}</span>
-        ${it.difficulty === null || it.difficulty === undefined ? "" : `<span class="cal-diff" style="background:${it.color}">${esc(it.band)}</span>`}
-      </a>`).join("");
+        <span>${esc(it.pid)}</span>${diff}
+      </a>`;
+    }).join("");
     cells += `
       <div class="cal-cell ${items.length ? "cal-active" : ""}"${cellStyle}>
         <div class="cal-day"${dayStyle}>${d}</div>
@@ -213,11 +240,80 @@ function renderCalendar(month, days) {
 async function loadCompleted(month) {
   CURRENT_MONTH = month || currentMonth();
   try {
-    const data = await api("/completed?month=" + encodeURIComponent(CURRENT_MONTH));
-    $("#monthLabel").textContent = `${data.month}（共 ${data.total} 题，${data.active_days} 天有练习）`;
+    let data = await api("/completed?month=" + encodeURIComponent(CURRENT_MONTH));
+    // 本地缺难度时自动从洛谷补全一次（同一月份只尝试一次，避免重复请求）
+    const hasMissing = Object.values(data.days || {}).some(items =>
+      items.some(it => it.difficulty === null || it.difficulty === undefined)
+    );
+    if (hasMissing && !DIFFICULTY_FETCHED.has(data.month)) {
+      DIFFICULTY_FETCHED.add(data.month);
+      try {
+        const res = await api(
+          "/completed/difficulty?month=" + encodeURIComponent(data.month),
+          { method: "POST" }
+        );
+        if (res.fetched) {
+          data = await api("/completed?month=" + encodeURIComponent(CURRENT_MONTH));
+        }
+      } catch (e) { /* 补全失败时保留「未知」标签 */ }
+    }
+    $("#monthLabel").textContent = data.month;
+    $("#completedSummary").textContent = `本月完成 ${data.total} 题，覆盖 ${data.active_days} 天`;
+    renderLegend();
     renderCalendar(data.month, data.days || {});
   } catch (err) {
     $("#monthLabel").textContent = "加载失败：" + err.message;
+  }
+}
+
+async function toggleDifficulty() {
+  const btn = $("#toggleDifficulty");
+  if (!btn || btn.disabled) return;
+  if (SHOW_DIFFICULTY) {
+    SHOW_DIFFICULTY = false;
+    btn.textContent = "显示难度";
+    await loadCompleted(CURRENT_MONTH);
+    return;
+  }
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "获取难度中…";
+  try {
+    const data = await api(
+      "/completed/difficulty?month=" + encodeURIComponent(CURRENT_MONTH || currentMonth()),
+      { method: "POST" }
+    );
+    SHOW_DIFFICULTY = true;
+    btn.textContent = "隐藏难度";
+    if (data.missing) {
+      toast(`已从洛谷补全 ${data.fetched} 题难度，仍有 ${data.missing} 题暂无评定`);
+    }
+    await loadCompleted(CURRENT_MONTH);
+  } catch (err) {
+    btn.textContent = old;
+    toast(err.message || "获取难度失败");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function syncPractice() {
+  const btn = $("#syncPracticeBtn");
+  if (!btn || btn.disabled) return;
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ 同步中…";
+  try {
+    const data = await api("/completed/sync", { method: "POST" });
+    toast(data.message || "同步完成");
+    // 新提交可能带来未评定难度的题目，允许本月重新补全
+    DIFFICULTY_FETCHED.delete(CURRENT_MONTH);
+    await loadCompleted(CURRENT_MONTH);
+  } catch (err) {
+    toast(err.message || "同步失败");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
   }
 }
 
@@ -422,6 +518,8 @@ async function loadGroups() {
 $$("#parentNav .nav-btn").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
 $("#prevMonth").addEventListener("click", () => loadCompleted(shiftMonth(CURRENT_MONTH || currentMonth(), -1)));
 $("#nextMonth").addEventListener("click", () => loadCompleted(shiftMonth(CURRENT_MONTH || currentMonth(), 1)));
+$("#toggleDifficulty")?.addEventListener("click", toggleDifficulty);
+$("#syncPracticeBtn")?.addEventListener("click", syncPractice);
 $$("[data-note-filter]").forEach(b => b.addEventListener("click", () => {
   NOTE_FILTER = b.dataset.noteFilter;
   $$("[data-note-filter]").forEach(x => x.classList.toggle("active", x === b));

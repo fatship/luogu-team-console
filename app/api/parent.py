@@ -34,11 +34,14 @@ from ..models import (
     Submission,
 )
 from ..services import groups as group_service
+from ..services import luogu_credentials as credential_service
 from ..services import parents as parent_service
 from ..services import profile as profile_service
 from ..services import scoring as scoring_service
 from ..services import status as status_service
+from ..services import sync as sync_service
 from ..services.clock import CHINA_TZ, to_china
+from .student import _LAST_NOTES_SYNC, _NOTES_SYNC_COOLDOWN
 
 router = APIRouter(prefix="/api/parent", tags=["parent"])
 
@@ -462,6 +465,61 @@ async def parent_completed(
         "days": result,
         "total": sum(len(v) for v in result.values()),
         "active_days": len(result),
+    }
+
+
+@router.post("/completed/difficulty")
+async def parent_completed_difficulty(
+    month: str = "",
+    parent: ParentAccount = Depends(current_parent),
+    session: AsyncSession = Depends(get_session),
+):
+    """补全孩子当月完成题目的难度（与学生端同一逻辑）。"""
+    month, start, end = _month_range(month)
+    ctx = await parent_service.child_context(session, parent)
+    res = await profile_service.ensure_completed_difficulty(
+        session, ctx["member_ids"], start, end, int(ctx.get("luogu_uid") or 0)
+    )
+    return {"ok": True, "month": month, **res}
+
+
+@router.post("/completed/sync")
+async def parent_completed_sync(
+    parent: ParentAccount = Depends(current_parent),
+    session: AsyncSession = Depends(get_session),
+):
+    """家长代孩子增量同步洛谷提交（与学生端「同步练习状态」共用逻辑与冷却）。"""
+    ctx = await parent_service.child_context(session, parent)
+    uid = int(ctx.get("luogu_uid") or 0)
+    if not uid:
+        raise HTTPException(status_code=400, detail="孩子账号未绑定洛谷 uid")
+    now = time.time()
+    last = _LAST_NOTES_SYNC.get(uid, 0)
+    if now - last < _NOTES_SYNC_COOLDOWN:
+        wait = int(_NOTES_SYNC_COOLDOWN - (now - last)) + 1
+        raise HTTPException(status_code=429, detail=f"请 {wait} 秒后再更新")
+    _LAST_NOTES_SYNC[uid] = now
+    members = ctx["members"]
+    if not members:
+        return {
+            "ok": True, "fetched": 0, "added": 0, "pages": 0,
+            "message": "未找到有效的团队成员档案，无法同步",
+        }
+    client = await credential_service.client_for_student(session, uid)
+    try:
+        result = await sync_service.sync_uid_submissions(client, session, uid, members)
+    finally:
+        await client.close()
+    if result.get("error"):
+        raise HTTPException(status_code=502, detail="洛谷提交记录暂时无法获取，请稍后重试")
+    fetched, added = result["fetched"], result["added"]
+    message = (
+        f"已增量检查 {fetched} 条提交，新增 {added} 条记录"
+        if added else f"已增量检查 {fetched} 条提交，暂无新记录"
+    )
+    return {
+        "ok": True, "fetched": fetched, "added": added,
+        "pages": result["pages"], "message": message,
     }
 
 

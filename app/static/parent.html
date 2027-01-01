@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>家长中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=79" />
+  <link rel="stylesheet" href="/assets/styles.css?v=80" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -70,8 +70,12 @@
           <span class="hint-inline" id="monthLabel">加载中…</span>
           <button class="mini" id="prevMonth" type="button">上一月</button>
           <button class="mini" id="nextMonth" type="button">下一月</button>
+          <button class="mini" id="toggleDifficulty" type="button">隐藏难度</button>
+          <button class="mini primary" id="syncPracticeBtn" type="button">🔄 同步练习状态</button>
         </h2>
-        <div class="hint">每格显示当天完成的题目编号与难度，点击题号可跳转洛谷。</div>
+        <div class="hint" id="completedSummary"></div>
+        <div id="difficultyLegend" class="cal-legend"></div>
+        <div class="hint">每格显示当天完成的题目编号与难度，点击题号可跳转洛谷。单元格背景色取当天完成题目中的最高难度颜色；点「隐藏难度」可收起标签，点「同步练习状态」可主动从洛谷增量更新孩子的提交记录。</div>
         <div id="calendarBox"></div>
       </section>
     </section>
@@ -178,7 +182,7 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/activity_calendar.js?v=79"></script>
-  <script src="/assets/parent.js?v=79"></script>
+  <script src="/assets/activity_calendar.js?v=80"></script>
+  <script src="/assets/parent.js?v=80"></script>
 </body>
 </html>
