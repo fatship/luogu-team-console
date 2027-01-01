@@ -1454,9 +1454,9 @@ function openNoteModal(mode, id) {
   _noteEditId = id;
   $("#noteModalCancel").textContent = "取消";
   const cats = (_notesData?.categories || []).filter(c => c.name !== "未分类");
-  const noCategory = cats.length === 0;
   const catOptions = noteCategoryOptions(cats)
-    || '<div class="note-no-cat-warning">⚠️ 尚未增加题目分类：请先增加题目分类，再书写做题感受。</div>';
+    || '<div class="note-no-cat-warning">⚠️ 请先增加题目分类，再书写做题感受</div>';
+  const uncatHint = '<div class="hint note-uncat-hint">不选择分类将自动归入「未分类」；勾选任意分类后自动移除「未分类」。</div>';
   const feelLabel = '<label class="note-feel-label" for="noteText">✍️ 做题感受</label>';
   const feelTextarea = (val = "") =>
     `<textarea id="noteText" class="note-textarea note-feel-textarea" placeholder="请写下思路、卡点、易错处与收获…">${val}</textarea>`;
@@ -1470,7 +1470,6 @@ function openNoteModal(mode, id) {
     $("#noteModalCard").classList.remove("note-modal-manage");
     $("#noteModalCard").classList.add("note-modal-wide");
     $("#noteModalBody").innerHTML = `
-      ${noCategory ? '<div class="note-cat-alert">⚠️ 你还没有增加题目分类，请先增加题目分类，再书写做题感受（可点下方「一键添加所有分类」或从算法分类图挑选）。</div>' : ''}
       <div class="note-add-layout">
         <div class="note-add-left">
           <label>选择题目（仅你已做过的题，按最近提交时间倒序，新提交的在前面，每页 30 道）</label>
@@ -1487,7 +1486,7 @@ function openNoteModal(mode, id) {
         <div class="note-add-right">
           <label>算法标签 / 我的分类（可多选）</label>
           <div class="note-cat-checks">${catOptions}</div>
-          <div class="hint">不选任何算法标签时，系统会自动打上「未分类」；勾选任意标签后自动移除「未分类」。没有合适的分类？可关闭弹窗后到「算法分类图」勾选加入。</div>
+          ${uncatHint}
           ${feelLabel}
           ${feelTextarea()}
         </div>
@@ -1513,9 +1512,9 @@ function openNoteModal(mode, id) {
     $("#noteModalCard").classList.remove("note-modal-manage");
     $("#noteModalBody").innerHTML = `
       <div class="hint">题目：${esc(a.pid)}${a.title ? ' · ' + esc(a.title) : ''} · ${esc(a.band || '未知')}</div>
-      <div class="hint">未分类由系统自动维护：不选其他标签时自动打上，勾选任意算法标签后自动移除。</div>
       <label>归类到（可多选）</label>
-      <div class="note-cat-checks">${noteCategoryOptions(cats, a.category_ids || []) || '<div class="note-no-cat-warning">⚠️ 尚未增加题目分类，请先增加题目分类，再书写做题感受。</div>'}</div>
+      <div class="note-cat-checks">${catOptions}</div>
+      ${uncatHint}
       ${feelLabel}
       ${feelTextarea(esc(a.note))}`;
   }

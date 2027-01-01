@@ -1091,13 +1091,13 @@ button.danger { background: var(--danger); }
 .note-add-right .note-cat-checks { max-height: 244px; overflow-y: auto; align-content: start; padding-right: 4px; }
 .note-add-right .note-cat-checks .note-cat-check { background: var(--panel, #fff); }
 .note-add-right .note-textarea { min-height: 150px; }
-/* 无分类红字提醒 + 醒目的「做题感受」标题与书写区 */
-.note-cat-alert, .note-no-cat-warning {
-  padding: 10px 12px; border: 1px solid #fca5a5; border-radius: 8px;
-  background: #fef2f2; color: #b91c1c; font-size: 13px; font-weight: 700;
-  line-height: 1.6; margin: 0 0 12px;
+/* 无分类红字提醒（与做题感受同栏同宽）+ 醒目的「做题感受」标题与书写区 */
+.note-no-cat-warning {
+  padding: 8px 10px; border: 1px solid #fca5a5; border-radius: 8px;
+  background: #fef2f2; color: #b91c1c; font-size: 12px; font-weight: 600;
+  line-height: 1.5; margin: 8px 0 10px;
 }
-.note-no-cat-warning { margin: 8px 0 12px; font-size: 12px; font-weight: 600; }
+.note-uncat-hint { margin: 0 0 8px; font-weight: 600; }
 .note-add-right .note-feel-label {
   display: block; margin: 12px 0 7px; font-size: 15px; font-weight: 800;
   color: #1d4ed8; letter-spacing: .3px;
