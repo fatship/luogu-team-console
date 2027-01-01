@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import shutil
 import time
@@ -20,6 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import async_session
 from ..models import (
     Award,
+    LuoguBankProblem,
+    LuoguBankProblemTag,
+    LuoguBankTag,
     LuoguContestAward,
     Member,
     Problem,
@@ -1039,7 +1043,7 @@ class ArchiveUpdateIn(BaseModel):
 async def _available_problems(
     session: AsyncSession, uid: int, student: Student
 ) -> list[dict]:
-    """该 uid 全部档案里已完成的题（按 pid 去重），按完成时间倒序。"""
+    """该 uid 全部档案里已完成的题（按 pid 去重），按最近提交时间倒序，附洛谷官方分类标签。"""
     all_members = (
         await session.scalars(
             select(Member.id).where(
@@ -1073,6 +1077,23 @@ async def _available_problems(
                 await session.scalars(select(Problem).where(Problem.pid.in_(list(latest_time))))
             ).all()
         }
+    # 洛谷官方题库分类标签（算法标签 type=2 优先）；本地题目详情抓到的 tags 作为回退
+    bank_tags: dict[str, list[tuple[int, str]]] = {}
+    if latest_time:
+        bank_rows = (
+            await session.execute(
+                select(LuoguBankProblem.pid, LuoguBankTag.name, LuoguBankTag.type)
+                .join(
+                    LuoguBankProblemTag,
+                    LuoguBankProblemTag.problem_id == LuoguBankProblem.id,
+                )
+                .join(LuoguBankTag, LuoguBankTag.id == LuoguBankProblemTag.tag_id)
+                .where(LuoguBankProblem.pid.in_(list(latest_time)))
+            )
+        ).all()
+        for bpid, name, tag_type in bank_rows:
+            bank_tags.setdefault(bpid, []).append((int(tag_type), str(name)))
+
     out = []
     for pid, t in sorted(
         latest_time.items(),
@@ -1081,6 +1102,19 @@ async def _available_problems(
         p = problems.get(pid)
         d = p.difficulty if p else None
         prefix = pid[0].upper() if pid else "?"
+        tags = [
+            name
+            for _, name in sorted(
+                bank_tags.get(pid, []), key=lambda x: (0 if x[0] == 2 else 1, x[1])
+            )
+        ]
+        if not tags and p and p.tags:
+            try:
+                parsed = json.loads(p.tags)
+                if isinstance(parsed, list):
+                    tags = [str(x) for x in parsed if x]
+            except Exception:  # noqa: BLE001 - 标签脏数据忽略
+                pass
         out.append({
             "pid": pid,
             "prefix": prefix,
@@ -1088,6 +1122,7 @@ async def _available_problems(
             "difficulty": d,
             "band": profile_service.difficulty_band(d),
             "color": profile_service.difficulty_color(d),
+            "tags": tags,
             "solved_at": t.isoformat() if t else None,
         })
     return out

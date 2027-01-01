@@ -1069,6 +1069,7 @@ let _notePickPrefix = "P";    // 选题 Tab: P / B / other
 let _notePickPage = 1;
 let _notePickKeyword = "";
 let _notePickPid = null;      // 当前选中的题目 pid
+let _notePickTags = [];       // 当前选中题目的洛谷官方分类标签
 
 async function loadNotes() {
   const [data, tree] = await Promise.all([
@@ -1407,15 +1408,18 @@ async function loadNotePickList() {
         <span class="note-pick-badge" style="background:${esc(p.color || '#94a3b8')}">${esc(p.band || '未知')}</span>
         <span class="note-pick-radio">${_notePickPid === p.pid ? '✓' : ''}</span>
       </div>`).join("");
+    const pickedById = Object.fromEntries((data.items || []).map(p => [p.pid, p]));
     list.querySelectorAll(".note-pick-row").forEach(row => {
       row.addEventListener("click", () => {
         _notePickPid = row.dataset.pid;
+        _notePickTags = pickedById[_notePickPid]?.tags || [];
         list.querySelectorAll(".note-pick-row").forEach(r => {
           const on = r.dataset.pid === _notePickPid;
           r.classList.toggle("selected", on);
           r.querySelector(".note-pick-radio").textContent = on ? "✓" : "";
         });
         $("#notePickedHint").textContent = "已选择：" + _notePickPid;
+        renderNotePickTags();
       });
     });
   }
@@ -1435,6 +1439,22 @@ async function loadNotePickList() {
       b.addEventListener("click", () => go(Number(b.dataset.p))));
   }
   $("#notePickedHint").textContent = _notePickPid ? "已选择：" + _notePickPid : "未选择题目";
+  renderNotePickTags();
+}
+
+function renderNotePickTags(tags = null) {
+  const box = $("#noteLuoguTags");
+  if (!box) return;
+  const list = tags === null ? _notePickTags : (tags || []);
+  if (!_notePickPid && tags === null) {
+    box.innerHTML = '<span class="hint">选中题目后显示洛谷官方分类标签</span>';
+    return;
+  }
+  box.innerHTML = '<strong>洛谷官方分类：</strong>' + (
+    list.length
+      ? list.map(t => `<span class="note-luogu-tag">${esc(t)}</span>`).join("")
+      : '<span class="hint">洛谷暂无该题标签</span>'
+  );
 }
 
 function noteCategoryOptions(cats, checkedIds = []) {
@@ -1487,6 +1507,7 @@ function openNoteModal(mode, id) {
           <label>算法标签 / 我的分类（可多选）</label>
           <div class="note-cat-checks">${catOptions}</div>
           ${uncatHint}
+          <div class="note-luogu-tags" id="noteLuoguTags"></div>
           ${feelLabel}
           ${feelTextarea()}
         </div>
@@ -1515,8 +1536,10 @@ function openNoteModal(mode, id) {
       <label>归类到（可多选）</label>
       <div class="note-cat-checks">${catOptions}</div>
       ${uncatHint}
+      <div class="note-luogu-tags" id="noteLuoguTags"></div>
       ${feelLabel}
       ${feelTextarea(esc(a.note))}`;
+    renderNotePickTags(((_notesData?.available || []).find(x => x.pid === a.pid)?.tags) || []);
   }
   $("#noteModal").classList.remove("hidden");
 }
