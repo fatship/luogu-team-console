@@ -1076,8 +1076,9 @@ button.danger { background: var(--danger); }
 .note-pick-row.selected { background: var(--secondary, rgba(59,130,246,.12)); }
 .note-pick-pid { font-weight: 600; min-width: 62px; color: var(--foreground); }
 .note-pick-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
-.note-pick-badge { color: #fff; font-size: 10px; padding: 2px 7px; border-radius: 999px; }
-.note-pick-radio { width: 18px; text-align: center; color: #3b82f6; font-weight: 600; }
+.note-pick-badge { color: #fff; font-size: 10px; padding: 2px 7px; border-radius: 999px; flex: none; }
+.note-pick-date { flex: none; min-width: 40px; text-align: right; font-size: 11px; color: var(--muted-foreground); }
+.note-pick-radio { width: 18px; text-align: center; color: #3b82f6; font-weight: 600; flex: none; }
 .note-pick-pager { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0; font-size: 12px; color: var(--muted-foreground); }
 .note-picked-hint { margin: 6px 0 12px; font-size: 12px; color: #3b82f6; font-weight: 500; }
 
@@ -1090,6 +1091,26 @@ button.danger { background: var(--danger); }
 .note-add-right .note-cat-checks { max-height: 244px; overflow-y: auto; align-content: start; padding-right: 4px; }
 .note-add-right .note-cat-checks .note-cat-check { background: var(--panel, #fff); }
 .note-add-right .note-textarea { min-height: 150px; }
+/* 无分类红字提醒 + 醒目的「做题感受」标题与书写区 */
+.note-cat-alert, .note-no-cat-warning {
+  padding: 10px 12px; border: 1px solid #fca5a5; border-radius: 8px;
+  background: #fef2f2; color: #b91c1c; font-size: 13px; font-weight: 700;
+  line-height: 1.6; margin: 0 0 12px;
+}
+.note-no-cat-warning { margin: 8px 0 12px; font-size: 12px; font-weight: 600; }
+.note-add-right .note-feel-label {
+  display: block; margin: 12px 0 7px; font-size: 15px; font-weight: 800;
+  color: #1d4ed8; letter-spacing: .3px;
+}
+.note-add-right .note-feel-textarea {
+  min-height: 180px; padding: 12px 14px; font-size: 14px; line-height: 1.8;
+  border: 2px solid #93c5fd; border-radius: 10px;
+  background: #f8fbff; color: #0f172a; box-shadow: inset 0 1px 3px rgba(37, 99, 235, .06);
+}
+.note-add-right .note-feel-textarea::placeholder { color: #64748b; }
+.note-add-right .note-feel-textarea:focus {
+  outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .18);
+}
 @media (max-width: 720px) {
   .note-add-layout { grid-template-columns: 1fr; }
 }

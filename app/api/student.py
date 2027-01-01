@@ -1060,20 +1060,24 @@ async def _available_problems(
             )
         )
     ).all()
-    best_time: dict[str, datetime] = {}
+    # 按每道题最近一次提交时间排序：新提交的排在前面（选题弹窗默认顺序）
+    latest_time: dict[str, datetime] = {}
     for pid, t in sub_rows:
-        if t and (pid not in best_time or t < best_time[pid]):
-            best_time[pid] = t
+        if t and (pid not in latest_time or t > latest_time[pid]):
+            latest_time[pid] = t
     problems = {}
-    if best_time:
+    if latest_time:
         problems = {
             p.pid: p
             for p in (
-                await session.scalars(select(Problem).where(Problem.pid.in_(list(best_time))))
+                await session.scalars(select(Problem).where(Problem.pid.in_(list(latest_time))))
             ).all()
         }
     out = []
-    for pid, t in sorted(best_time.items(), key=lambda kv: -(kv[1].timestamp() if kv[1] else 0)):
+    for pid, t in sorted(
+        latest_time.items(),
+        key=lambda kv: (-(kv[1].timestamp() if kv[1] else 0), kv[0]),
+    ):
         p = problems.get(pid)
         d = p.difficulty if p else None
         prefix = pid[0].upper() if pid else "?"

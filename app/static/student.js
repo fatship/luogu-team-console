@@ -1403,6 +1403,7 @@ async function loadNotePickList() {
       <div class="note-pick-row ${_notePickPid === p.pid ? 'selected' : ''}" data-pid="${esc(p.pid)}">
         <span class="note-pick-pid">${esc(p.pid)}</span>
         <span class="note-pick-title">${p.title ? esc(p.title) : '<span class="hint">（无标题）</span>'}</span>
+        <span class="note-pick-date">${p.solved_at ? esc(String(p.solved_at).slice(5, 10)) : ''}</span>
         <span class="note-pick-badge" style="background:${esc(p.color || '#94a3b8')}">${esc(p.band || '未知')}</span>
         <span class="note-pick-radio">${_notePickPid === p.pid ? '✓' : ''}</span>
       </div>`).join("");
@@ -1453,8 +1454,12 @@ function openNoteModal(mode, id) {
   _noteEditId = id;
   $("#noteModalCancel").textContent = "取消";
   const cats = (_notesData?.categories || []).filter(c => c.name !== "未分类");
+  const noCategory = cats.length === 0;
   const catOptions = noteCategoryOptions(cats)
-    || '<div class="hint">还没有算法分类，可点「一键添加所有分类」；不选标签会自动归入「未分类」</div>';
+    || '<div class="note-no-cat-warning">⚠️ 尚未增加题目分类：请先增加题目分类，再书写做题感受。</div>';
+  const feelLabel = '<label class="note-feel-label" for="noteText">✍️ 做题感受</label>';
+  const feelTextarea = (val = "") =>
+    `<textarea id="noteText" class="note-textarea note-feel-textarea" placeholder="请写下思路、卡点、易错处与收获…">${val}</textarea>`;
 
   if (mode === "add") {
     _notePickPrefix = "P";
@@ -1465,9 +1470,10 @@ function openNoteModal(mode, id) {
     $("#noteModalCard").classList.remove("note-modal-manage");
     $("#noteModalCard").classList.add("note-modal-wide");
     $("#noteModalBody").innerHTML = `
+      ${noCategory ? '<div class="note-cat-alert">⚠️ 你还没有增加题目分类，请先增加题目分类，再书写做题感受（可点下方「一键添加所有分类」或从算法分类图挑选）。</div>' : ''}
       <div class="note-add-layout">
         <div class="note-add-left">
-          <label>选择题目（仅你已做过的题，按题号分类，每页 30 道）</label>
+          <label>选择题目（仅你已做过的题，按最近提交时间倒序，新提交的在前面，每页 30 道）</label>
           <div class="note-pick-tabs">
             <button class="mini pick-tab active" data-prefix="P" type="button">P 题库</button>
             <button class="mini pick-tab" data-prefix="B" type="button">B 入门题</button>
@@ -1482,8 +1488,8 @@ function openNoteModal(mode, id) {
           <label>算法标签 / 我的分类（可多选）</label>
           <div class="note-cat-checks">${catOptions}</div>
           <div class="hint">不选任何算法标签时，系统会自动打上「未分类」；勾选任意标签后自动移除「未分类」。没有合适的分类？可关闭弹窗后到「算法分类图」勾选加入。</div>
-          <label>做题感受</label>
-          <textarea id="noteText" class="note-textarea" placeholder="记下思路、坑点、易错处…"></textarea>
+          ${feelLabel}
+          ${feelTextarea()}
         </div>
       </div>`;
     $$(".pick-tab").forEach(b => b.addEventListener("click", () => {
@@ -1509,9 +1515,9 @@ function openNoteModal(mode, id) {
       <div class="hint">题目：${esc(a.pid)}${a.title ? ' · ' + esc(a.title) : ''} · ${esc(a.band || '未知')}</div>
       <div class="hint">未分类由系统自动维护：不选其他标签时自动打上，勾选任意算法标签后自动移除。</div>
       <label>归类到（可多选）</label>
-      <div class="note-cat-checks">${noteCategoryOptions(cats, a.category_ids || []) || '<div class="hint">还没有算法分类</div>'}</div>
-      <label>做题感受</label>
-      <textarea id="noteText" class="note-textarea" placeholder="记下思路、坑点、易错处…">${esc(a.note)}</textarea>`;
+      <div class="note-cat-checks">${noteCategoryOptions(cats, a.category_ids || []) || '<div class="note-no-cat-warning">⚠️ 尚未增加题目分类，请先增加题目分类，再书写做题感受。</div>'}</div>
+      ${feelLabel}
+      ${feelTextarea(esc(a.note))}`;
   }
   $("#noteModal").classList.remove("hidden");
 }
