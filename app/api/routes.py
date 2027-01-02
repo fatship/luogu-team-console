@@ -264,10 +264,17 @@ async def sync_members(session: AsyncSession = Depends(get_session)) -> MessageO
         count = await sync.sync_members(client, session, team)
         # 同步成员时顺带维护学生档案（从团队备注解析姓名/班级）
         stud = await student_service.sync_students(client, session, team)
+        # 洛谷团队中已删除的人自动加入退队名单（不删历史数据，可恢复）
+        left = await sync.mark_missing_members_left(client, session, team)
+        msg = f"已同步 {count} 名成员，学生档案新建 {stud['created']} / 更新 {stud['updated']}"
+        if left["marked"]:
+            msg += f"；自动标记退队 {left['marked']} 人：{'、'.join(left['names'])}"
+        elif left["skipped_reason"]:
+            msg += f"；{left['skipped_reason']}"
         return MessageOut(
             ok=True,
-            message=f"已同步 {count} 名成员，学生档案新建 {stud['created']} / 更新 {stud['updated']}",
-            data={"count": count, **stud},
+            message=msg,
+            data={"count": count, **stud, "left_marked": left["marked"]},
         )
     except (LuoguAuthError, Exception) as e:  # noqa: BLE001
         return MessageOut(ok=False, message=f"同步失败：{e}")
@@ -1508,10 +1515,19 @@ async def sync_team(
         team = await _get_team(session, luogu_team_id)
         count = await sync.sync_members(client, session, team)
         stud = await student_service.sync_students(client, session, team)
+        left = await sync.mark_missing_members_left(client, session, team)
+        msg = (
+            f"团队 {luogu_team_id}：同步 {count} 名成员，"
+            f"学生档案新建 {stud['created']} / 更新 {stud['updated']}"
+        )
+        if left["marked"]:
+            msg += f"；自动标记退队 {left['marked']} 人：{'、'.join(left['names'])}"
+        elif left["skipped_reason"]:
+            msg += f"；{left['skipped_reason']}"
         return MessageOut(
             ok=True,
-            message=f"团队 {luogu_team_id}：同步 {count} 名成员，学生档案新建 {stud['created']} / 更新 {stud['updated']}",
-            data={"count": count, **stud},
+            message=msg,
+            data={"count": count, **stud, "left_marked": left["marked"]},
         )
     except (LuoguAuthError, Exception) as e:  # noqa: BLE001
         return MessageOut(ok=False, message=f"同步失败：{e}")

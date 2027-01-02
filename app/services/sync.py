@@ -20,6 +20,7 @@ from ..models import (
     Member,
     Problem,
     ScoreSnapshot,
+    Student,
     Submission,
     Team,
 )
@@ -132,6 +133,76 @@ async def sync_members(
         count += 1
     await session.commit()
     return count
+
+
+async def mark_missing_members_left(
+    client: LuoguClient, session: AsyncSession, team: Team
+) -> dict:
+    """将洛谷团队中已不存在、但本地仍标记为在队的成员自动加入退队名单。
+
+    只把 Member.left_team 与 Student.left_team 置 True，不删除提交、档案、
+    账号、兴趣组或奖项等任何历史数据，教练可在「退队名单」一键恢复。
+    仅当洛谷成员列表正常返回且缺席规模合理时才执行，避免接口异常导致误判。
+    """
+    try:
+        members = await client.get_team_members(team.luogu_team_id)
+    except Exception as exc:  # noqa: BLE001
+        return {"marked": 0, "names": [], "skipped_reason": f"洛谷成员列表获取失败：{exc}"}
+
+    luogu_uids: set[int] = set()
+    for m in members:
+        user = m.get("user") or m
+        uid = user.get("uid")
+        if uid is None:
+            continue
+        try:
+            luogu_uids.add(int(uid))
+        except (TypeError, ValueError):
+            continue
+    if not luogu_uids:
+        return {"marked": 0, "names": [], "skipped_reason": "洛谷返回空成员列表，已跳过退队判定"}
+
+    active = (
+        await session.scalars(
+            select(Member).where(
+                Member.team_id == team.id,
+                Member.left_team.is_(False),
+                Member.graduated.is_(False),
+            )
+        )
+    ).all()
+    missing = [m for m in active if int(m.luogu_uid) not in luogu_uids]
+    if not missing:
+        return {"marked": 0, "names": [], "skipped_reason": ""}
+    preview = [(s.name or s.luogu_name) for s in (
+        await session.scalars(
+            select(Student).where(Student.member_id.in_([m.id for m in missing]))
+        )
+    ).all()] or [m.luogu_name or str(m.luogu_uid) for m in missing]
+    if len(missing) >= 5 and len(missing) * 2 > len(active):
+        return {
+            "marked": 0,
+            "names": preview[:10],
+            "skipped_reason": f"洛谷名单疑似不完整（{len(missing)}/{len(active)} 人缺席），已跳过自动退队判定",
+        }
+
+    missing_ids = [m.id for m in missing]
+    for m in missing:
+        m.left_team = True
+    students = (
+        await session.scalars(
+            select(Student).where(
+                Student.team_id == team.id, Student.member_id.in_(missing_ids)
+            )
+        )
+    ).all()
+    for s in students:
+        s.left_team = True
+    await session.commit()
+    names = [s.name or s.luogu_name for s in students] or [
+        m.luogu_name or str(m.luogu_uid) for m in missing
+    ]
+    return {"marked": len(missing), "names": names[:10], "skipped_reason": ""}
 
 
 async def _ingest_record(

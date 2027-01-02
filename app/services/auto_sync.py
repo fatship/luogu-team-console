@@ -159,10 +159,21 @@ async def run_incremental_sync(admin_id: int, *, catchup: bool = False) -> dict:
         added = 0
         member_count = 0
         failed_uids: list[int] = []
+        left_count = 0
+        left_names: list[str] = []
+        left_skipped: list[str] = []
         try:
-            # 1) 名册增量 upsert（不做逐人主页补抓，避免 N 次额外请求）
+            # 1) 名册增量 upsert（不做逐人主页补抓，避免 N 次额外请求），
+            #    同时把洛谷团队中已删除的人自动加入退队名单（不删历史数据）
             for team in teams:
                 await sync_service.sync_members(client, session, team, fetch_passed=False)
+                left_res = await sync_service.mark_missing_members_left(
+                    client, session, team
+                )
+                left_count += left_res["marked"]
+                left_names.extend(left_res["names"])
+                if left_res["skipped_reason"]:
+                    left_skipped.append(left_res["skipped_reason"])
 
             # 2) 提交增量：按 uid 去重，同一 uid 跨团队只请求洛谷一次
             members = (
@@ -238,6 +249,10 @@ async def run_incremental_sync(admin_id: int, *, catchup: bool = False) -> dict:
                 f"覆盖 {len(teams)} 个团队 / {len(by_uid)} 位学生；"
                 + "；".join(extras)
             )
+            if left_count:
+                message += f"；自动标记退队 {left_count} 人（{'、'.join(left_names[:10])}）"
+            elif left_skipped:
+                message += "；" + "；".join(left_skipped[:2])
             if failed_uids:
                 message += f"；提交同步失败 {len(failed_uids)} 人（uid: {', '.join(str(u) for u in failed_uids[:8])}）"
             if catchup:
