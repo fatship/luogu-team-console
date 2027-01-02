@@ -1072,6 +1072,7 @@ let _notePickKeyword = "";
 let _notePickPid = null;      // 当前选中的题目 pid
 let _notePickTags = [];       // 当前选中题目的洛谷官方分类标签
 let _noteCodeEditingId = null; // 编辑模式下正在修改的代码版本 id
+let _noteCodePid = "";        // 当前弹窗对应题号（用于从洛谷提交选择代码）
 
 const NOTE_CODE_LANGS = [
   ["cpp", "C++"], ["c", "C"], ["python", "Python"], ["java", "Java"],
@@ -1117,7 +1118,7 @@ function noteFeelEditorHtml(val = "") {
       <button class="mini" type="button" data-md="fence" title="代码块">代码块</button>
       <button class="mini" type="button" data-md="list" title="无序列表">列表</button>
       <button class="mini" type="button" data-md="preview" title="切换 Markdown 预览">👁 预览</button>
-      <span class="hint-inline">支持 Markdown（加粗、行内代码、代码块、列表等）</span>
+      <span class="hint-inline">支持 Markdown</span>
     </div>
     <textarea id="noteText" class="note-textarea note-feel-textarea" placeholder="请写下思路、卡点、易错处与收获…（支持 Markdown）">${val}</textarea>
     <div id="noteMdPreview" class="md-body note-md-preview hidden"></div>
@@ -1172,8 +1173,10 @@ function noteCodeFormHtml(withSubmit = true) {
       <input id="codeLabel" class="note-code-label" maxlength="60" placeholder="版本备注（如：前缀和优化 / 第一版暴力）" />
       <input type="file" id="codeFile" class="hidden" accept=".cpp,.cc,.c,.h,.hpp,.py,.java,.pas,.txt,.md" />
       <button class="mini" id="codeImportBtn" type="button">📂 从文件导入</button>
+      <button class="mini" id="luoguSubmitBtn" type="button">🌐 从洛谷提交选择</button>
     </div>
-    <textarea id="codeText" class="note-code-textarea" placeholder="粘贴代码，或点「从文件导入」选择本地代码文件…"></textarea>
+    <div id="luoguSubmitBox" class="luogu-submit-box hidden"></div>
+    <textarea id="codeText" class="note-code-textarea" placeholder="粘贴代码、从文件导入，或点「从洛谷提交选择」直接取回源码…"></textarea>
     <div class="note-code-form-actions">
       ${withSubmit ? '<button class="mini primary" id="codeSubmitBtn" type="button">＋ 添加此版本</button>' : ""}
       <button class="mini hidden" id="codeCancelEditBtn" type="button">取消编辑</button>
@@ -1192,6 +1195,7 @@ function resetNoteCodeForm() {
   if (btn) btn.textContent = "＋ 添加此版本";
   $("#codeCancelEditBtn")?.classList.add("hidden");
   if ($("#codeFormMsg")) $("#codeFormMsg").textContent = "";
+  $("#luoguSubmitBox")?.classList.add("hidden");
 }
 
 function bindNoteCodeForm(archiveId, onChanged) {
@@ -1216,6 +1220,53 @@ function bindNoteCodeForm(archiveId, onChanged) {
     reader.readAsText(f, "utf-8");
     e.target.value = "";
   });
+
+  // 从该生洛谷有效提交（AC/满分）中直接选取源码
+  $("#luoguSubmitBtn")?.addEventListener("click", async () => {
+    const box = $("#luoguSubmitBox");
+    if (!box) return;
+    if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
+    const pid = _noteCodePid;
+    if (!pid) { toast("请先选择题目，再从洛谷提交中选择代码"); return; }
+    box.classList.remove("hidden");
+    box.innerHTML = '<div class="hint">正在读取洛谷有效提交…</div>';
+    const data = await api("/api/student/question-notes/luogu-submissions?pid=" + encodeURIComponent(pid));
+    if (!data.ok) {
+      box.innerHTML = `<div class="hint">${esc(data.detail || data.message || "获取失败")}</div>`;
+      return;
+    }
+    const items = data.items || [];
+    if (!items.length) {
+      box.innerHTML = '<div class="hint">暂无该题的 AC / 满分提交记录，可先点「更新我的完成题目」同步，或直接粘贴代码。</div>';
+      return;
+    }
+    box.innerHTML = '<div class="hint-inline">选一条提交自动取回源码并填入下方，可修改备注后再保存为代码版本：</div>'
+      + items.map(it => `
+        <div class="luogu-submit-row" data-rid="${it.record_id}">
+          <span class="luogu-submit-rid">#${it.record_id}</span>
+          <span class="luogu-submit-lang">${esc(noteLangLabel(it.language))}</span>
+          <span>${esc(it.status_text || "通过")}${it.score ? ' · ' + it.score + ' 分' : ''}</span>
+          <span class="luogu-submit-time">${esc(String(it.submit_time || "").slice(0, 16).replace("T", " "))}</span>
+        </div>`).join("");
+    box.querySelectorAll("[data-rid]").forEach(row => row.addEventListener("click", async () => {
+      const rid = Number(row.dataset.rid);
+      const codeData = await api(
+        `/api/student/question-notes/luogu-submissions/${rid}/code?pid=${encodeURIComponent(pid)}`
+      );
+      if (!codeData.ok) { toast(codeData.detail || codeData.message || "获取源码失败"); return; }
+      const ta = $("#codeText");
+      if (ta) ta.value = codeData.code;
+      if (codeData.language && $("#codeLang")) $("#codeLang").value = codeData.language;
+      if ($("#codeLabel")) {
+        const t = String(items.find(x => x.record_id === rid)?.submit_time || "").slice(5, 16).replace("T", " ");
+        $("#codeLabel").value = `洛谷提交 #${rid}${t ? ' · ' + t : ''}`.slice(0, 60);
+      }
+      box.classList.add("hidden");
+      if ($("#codeFormMsg")) $("#codeFormMsg").textContent = `已取回洛谷提交 #${rid} 源码，确认后可保存`;
+      toast("已填入洛谷提交源码");
+    }));
+  });
+
   if (!archiveId) return; // 添加模式：代码随归档一起提交
 
   const payloadOf = () => ({
@@ -1685,6 +1736,7 @@ async function loadNotePickList() {
           r.classList.toggle("selected", on);
           r.querySelector(".note-pick-radio").textContent = on ? "✓" : "";
         });
+        _noteCodePid = _notePickPid;
         $("#notePickedHint").textContent = "已选择：" + _notePickPid;
         renderNotePickTags();
       });
@@ -1779,6 +1831,7 @@ function openNoteModal(mode, id) {
     _notePickPage = 1;
     _notePickKeyword = "";
     _notePickPid = null;
+    _noteCodePid = "";
     $("#noteModalTitle").textContent = "添加题目到分类";
     $("#noteModalCard").classList.remove("note-modal-manage", "note-modal-edit");
     $("#noteModalCard").classList.add("note-modal-wide");
@@ -1806,7 +1859,7 @@ function openNoteModal(mode, id) {
           ${feelEditor()}
           <div class="note-code-section">
             <div class="note-code-section-head">💻 保存代码（可选）</div>
-            <div class="hint note-code-subhint">保存归档后可继续添加多个代码版本，支持粘贴或「从文件导入」。</div>
+            <div class="hint note-code-subhint">保存归档后可继续添加多个代码版本，支持粘贴、从文件导入，或直接选取你的洛谷有效提交源码。</div>
             ${noteCodeFormHtml(false)}
           </div>
         </div>
@@ -1827,6 +1880,7 @@ function openNoteModal(mode, id) {
   } else {
     const a = (_notesData?.archives || []).find(x => x.id === id);
     if (!a) return;
+    _noteCodePid = a.pid;
     $("#noteModalTitle").textContent = `编辑归档 · ${esc(a.pid)}${a.title ? ' · ' + esc(a.title) : ''}`;
     $("#noteModalCard").classList.remove("note-modal-wide", "note-modal-manage");
     $("#noteModalCard").classList.add("note-modal-edit");

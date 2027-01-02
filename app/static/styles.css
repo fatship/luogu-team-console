@@ -1078,20 +1078,23 @@ button.danger { background: var(--danger); }
 .note-pick-pager { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0; font-size: 12px; color: var(--muted-foreground); }
 .note-picked-hint { margin: 6px 0 12px; font-size: 12px; color: #3b82f6; font-weight: 500; }
 
-/* 题目归档弹窗：加宽 + 内部滚动，避免内容超界 */
-.modal-card.note-modal-wide { width: min(1240px, 96vw); max-width: 96vw; max-height: 92vh; overflow-y: auto; }
-.modal-card.note-modal-edit { width: min(1080px, 96vw); max-width: 96vw; max-height: 92vh; overflow-y: auto; }
+/* 题目归档弹窗：加宽 + 内部滚动，两栏等高填满，避免内容超界与右下留白 */
+.modal-card.note-modal-wide { width: min(1320px, 96vw); max-width: 96vw; max-height: 94vh; overflow-y: auto; }
+.modal-card.note-modal-edit { width: min(1180px, 96vw); max-width: 96vw; max-height: 94vh; overflow-y: auto; }
 .modal-card.note-modal-manage { width: min(960px, 96vw); max-width: 96vw; max-height: 88vh; overflow-y: auto; }
-.note-add-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 22px; align-items: start; }
+.note-add-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 22px; align-items: stretch; }
 .note-add-left, .note-add-right, .note-edit-left, .note-edit-right { display: flex; flex-direction: column; min-width: 0; }
-.note-add-left .note-pick-list { max-height: 300px; }
+.note-add-right, .note-edit-right { flex: 1; }
+.note-add-left .note-pick-list { max-height: 440px; }
 .note-add-right .note-cat-checks, .note-edit-left .note-cat-checks {
-  max-height: 148px; overflow-y: auto; align-content: start; padding-right: 4px;
+  max-height: 170px; overflow-y: auto; align-content: start; padding-right: 4px;
 }
 .note-add-right .note-cat-checks .note-cat-check { background: var(--panel, #fff); }
 .note-add-right .note-textarea { min-height: 150px; }
-.note-add-right .note-feel-textarea { min-height: 140px; }
-.note-add-right .note-code-textarea { min-height: 110px; }
+.note-add-right .note-feel-textarea { min-height: 150px; }
+.note-add-right .note-code-section, .note-edit-right .note-code-section { flex: 1; display: flex; flex-direction: column; }
+.note-code-form { flex: 1; display: flex; flex-direction: column; }
+.note-add-right .note-code-textarea { flex: 1; min-height: 140px; }
 
 /* 分类搜索过滤 */
 .note-cat-filter {
@@ -1104,10 +1107,10 @@ button.danger { background: var(--danger); }
 .note-cat-filter-empty { font-size: 12px; color: var(--muted); padding: 4px 0 8px; }
 
 /* 编辑归档弹窗：左右两栏（左分类与感受 / 右多版本代码） */
-.note-edit-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
-.note-edit-left .note-feel-textarea { min-height: 190px; }
-.note-edit-right .note-code-list { max-height: 300px; overflow-y: auto; padding-right: 4px; }
-.note-edit-right .note-code-textarea { min-height: 160px; }
+.note-edit-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: stretch; }
+.note-edit-left .note-feel-textarea { min-height: 220px; flex: 1; }
+.note-edit-right .note-code-list { max-height: 260px; overflow-y: auto; padding-right: 4px; }
+.note-edit-right .note-code-textarea { flex: 1; min-height: 180px; }
 /* 无分类红字提醒（与做题感受同栏同宽）+ 醒目的「做题感受」标题与书写区 */
 .note-no-cat-warning {
   padding: 8px 10px; border: 1px solid #fca5a5; border-radius: 8px;
@@ -1236,6 +1239,19 @@ button.danger { background: var(--danger); }
 .note-code-textarea:focus { outline: none; border-color: var(--brand); }
 .note-code-form-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .note-code-form-actions .hint-inline { font-size: 11px; color: var(--muted); }
+.luogu-submit-box {
+  max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px;
+  padding: 8px; border: 1px solid #bfdbfe; border-radius: 7px; background: #f8fbff;
+}
+.luogu-submit-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 9px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  font-size: 12px; cursor: pointer;
+}
+.luogu-submit-row:hover { border-color: var(--brand); background: #eff6ff; }
+.luogu-submit-rid { font-weight: 700; color: var(--brand); }
+.luogu-submit-lang { padding: 1px 6px; border-radius: 4px; background: #e2e8f0; color: #334155; }
+.luogu-submit-time { margin-left: auto; color: var(--muted); font-size: 11px; }
 
 /* 家长端整理明细展开 */
 .note-detail summary { cursor: pointer; list-style: none; }

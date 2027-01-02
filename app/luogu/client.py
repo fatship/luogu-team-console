@@ -416,6 +416,13 @@ class LuoguClient:
             data = data["data"]
         return data
 
+    async def get_record_detail(self, record_id: int) -> dict:
+        """获取单条提交详情（含 canViewCode 与 sourceCode 源码）。"""
+        data = await self._get(f"/record/{int(record_id)}", lentille=True)
+        if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
+            return data["data"]
+        return {}
+
     # ---------- 写接口（建作业/比赛/题目）----------
 
     async def create_training(self, title: str, description: str = "") -> dict:

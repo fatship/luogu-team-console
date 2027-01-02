@@ -2078,6 +2078,124 @@ async def delete_archive_code(
     return {"ok": True}
 
 
+# 洛谷语言编号 -> 简化的代码版本语言选项（不确定时归入 other，用户可自行调整）
+LUOGU_LANG_FAMILY = {
+    0: "c", 1: "cpp", 2: "pascal", 3: "cpp", 4: "python", 5: "python",
+    6: "java", 7: "java", 8: "python", 10: "python", 17: "cpp", 18: "cpp",
+    19: "cpp", 20: "cpp", 24: "python", 27: "cpp", 28: "cpp", 30: "cpp",
+    33: "cpp", 34: "python",
+}
+
+
+def _luogu_lang_family(code) -> str:
+    try:
+        return LUOGU_LANG_FAMILY.get(int(code), "other")
+    except (TypeError, ValueError):
+        return "other"
+
+
+@router.get("/question-notes/luogu-submissions")
+async def student_luogu_submissions(
+    pid: str = "",
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """列出该生某道题在洛谷的有效提交（AC/满分），供代码版本直接选取。"""
+    pid = pid.strip()
+    if not pid:
+        raise HTTPException(status_code=400, detail="缺少题号")
+    uid = await _uid_of(session, account)
+    student = await _student_of(session, account)
+    mids = list((await session.scalars(
+        select(Member.id).where(
+            Member.luogu_uid == uid,
+            Member.left_team.is_(False),
+            Member.graduated.is_(False),
+        )
+    )).all()) or [student.member_id]
+    rows = (await session.execute(
+        select(
+            Submission.record_id, Submission.submit_time, Submission.score,
+            Submission.status, Submission.status_text, Submission.language,
+        )
+        .where(
+            Submission.member_id.in_(mids),
+            Submission.pid == pid,
+            (Submission.score >= 100) | (Submission.status == 12),
+        )
+        .order_by(Submission.submit_time.desc(), Submission.record_id.desc())
+    )).all()
+    seen: set[int] = set()
+    items: list[dict] = []
+    for rid, t, score, status, status_text, lang in rows:
+        if rid in seen:
+            continue
+        seen.add(rid)
+        items.append({
+            "record_id": rid,
+            "submit_time": t.isoformat() if t else None,
+            "score": score,
+            "status": status,
+            "status_text": status_text or "通过",
+            "luogu_language": lang or "",
+            "language": _luogu_lang_family(lang),
+        })
+        if len(items) >= 20:
+            break
+    return {"ok": True, "items": items}
+
+
+@router.get("/question-notes/luogu-submissions/{record_id}/code")
+async def student_luogu_submission_code(
+    record_id: int,
+    pid: str = "",
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """读取自己某条有效洛谷提交的源码，用于直接保存为代码版本。"""
+    uid = await _uid_of(session, account)
+    student = await _student_of(session, account)
+    mids = list((await session.scalars(
+        select(Member.id).where(
+            Member.luogu_uid == uid,
+            Member.left_team.is_(False),
+            Member.graduated.is_(False),
+        )
+    )).all()) or [student.member_id]
+    sub = await session.scalar(
+        select(Submission).where(
+            Submission.member_id.in_(mids),
+            Submission.record_id == int(record_id),
+            Submission.pid == pid.strip(),
+            (Submission.score >= 100) | (Submission.status == 12),
+        )
+    )
+    if sub is None:
+        raise HTTPException(status_code=404, detail="未找到该题目的有效洛谷提交")
+    client = await credential_service.client_for_student(session, uid)
+    try:
+        detail = await client.get_record_detail(int(record_id))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="洛谷提交详情获取失败，请稍后重试") from exc
+    finally:
+        await client.close()
+    if not detail.get("canViewCode", True):
+        raise HTTPException(status_code=403, detail="该提交在洛谷不开放查看源码")
+    record = detail.get("record") or {}
+    code = str(record.get("sourceCode") or "")
+    if not code.strip():
+        raise HTTPException(status_code=404, detail="洛谷未返回该提交的源码")
+    if len(code) > 200000:
+        raise HTTPException(status_code=400, detail="源码过长（最多 20 万字符）")
+    return {
+        "ok": True,
+        "record_id": int(record_id),
+        "code": code,
+        "language": _luogu_lang_family(record.get("language", sub.language)),
+        "luogu_language": record.get("language", sub.language),
+    }
+
+
 # ================= 家长账号 =================
 
 
