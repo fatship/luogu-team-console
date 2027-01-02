@@ -84,11 +84,14 @@ async def create_parent(
             f"每个学生最多只能开设 {MAX_PARENTS_PER_STUDENT} 个家长账号",
             status_code=400,
         )
-    exists = await session.scalar(
-        select(ParentAccount).where(func.lower(ParentAccount.username) == uname)
-    )
+    exists = await get_parent_by_username(session, uname)
     if exists:
         raise ParentError(f"家长账号 {uname} 已存在")
+    student_same = await session.scalar(
+        select(StudentAccount.id).where(func.lower(StudentAccount.username) == uname)
+    )
+    if student_same:
+        raise ParentError(f"账号 {uname} 已被学生账号使用，请换一个家长账号名")
 
     password_hash, salt = hash_password(password)
     parent = ParentAccount(
@@ -133,6 +136,18 @@ async def reset_parent_password(
         delete(ParentSession).where(ParentSession.parent_id == parent.id)
     )
     await session.commit()
+
+
+async def get_parent_by_username(
+    session: AsyncSession, username: str
+) -> Optional[ParentAccount]:
+    """按用户名（大小写不敏感）查找家长账号，不校验密码。"""
+    uname = (username or "").strip().lower()
+    if not uname:
+        return None
+    return await session.scalar(
+        select(ParentAccount).where(func.lower(ParentAccount.username) == uname)
+    )
 
 
 async def authenticate(

@@ -163,7 +163,8 @@
 
 ### 👨‍👩‍👧 家长账号与家长中心（v0.13.0）
 - **学生开户**：学生登录后在「信息维护 → 家长账号」里开通家长账号，每个学生**最多 2 个**。填写家长账号（2~30 位、不含空格）、称呼与关系、初始密码（至少 6 位）；家长忘记密码时由学生重置，也可以撤销账号。
-- **家长登录**：登录页 `/login` 有「学生家长登录」「管理员登录」两个并立选项；「学生家长登录」下是学生/家长共用表单，填好账号密码后点横向并排的「进入学生中心」或「进入家长中心」；`/parent/login` 直达同一页面，管理员为 `/admin/login`。家长会话用独立 Cookie `parent_session`，与管理员、学生会话互不通用。
+- **家长登录**：登录页 `/login` 有「学生家长登录」「管理员登录」两个并立选项；「学生家长登录」下只有一个「登录」按钮，由 `POST /api/user/login` **先匹配学生账号、无则匹配家长账号，再校验对应密码**，按结果自动跳转学生中心或家长中心；学生与家长账号均不存在时提示「账号不存在」，密码错误与失败次数限制沿用原有处理。`/student/login`、`/parent/login` 直达同一页面，管理员为 `/admin/login`。家长会话用独立 Cookie `parent_session`，与管理员、学生会话互不通用。
+- **账号全局不重名**：开设家长账号时禁止与任何学生账号同名；学生首次登录自动建号或管理员重置学生账号时，同样禁止占用已有家长账号名。
 - **家长能看到的数据**（只限绑定的那一个孩子，按洛谷 uid 跨团队汇总）：
   - 学习概览：累计通过（洛谷官方口径）、本月 / 近 30 天 / 近 180 天完成数、提交总数、难度分布、算法标签、近 30 天趋势、最近 20 条提交、自主练习状态；
   - 完成题目：按月的日历视图（题号、标题、难度），可跳转洛谷；与学生端月历保持一致，支持「隐藏难度 / 显示难度」与「🔄 同步练习状态」（主动增量拉取孩子的最新洛谷提交，接口 `POST /api/parent/completed/sync`，与学生端共享 30 秒冷却）；
@@ -173,13 +174,13 @@
     - 评价规则：有具体题目特点/解题反思 + 适度分类 → 「认真细致」；仅分类而缺少反思 → 「整理状态一般」，明确提醒单纯分类不见得能促成思维意识形成，建议家长督促补写「题目考了什么 / 卡在哪里 / 下次怎么想到」；尚未整理或整理进度偏慢 → 强提醒督促。
     - 评价是给家长的轻量参考信号，家长仍可点开每道题查看完整反思内容。
 - **数据表**：`parent_accounts`（家长账号，绑定 `student_accounts.id`）、`parent_sessions`（家长会话）、`group_rank_snapshots`（兴趣组排名每日快照），由 `create_all` 自动建表，迁移版本 v0.14.0。
-- **接口**：学生端 `/api/student/parents`（GET/POST）、`/api/student/parents/{id}`（DELETE）、`/api/student/parents/{id}/reset-password`（POST）；家长端 `/api/parent/login|logout|me|change-password|overview|completed|study-notes|contests|groups`。
+- **接口**：统一登录 `POST /api/user/login`；学生端 `/api/student/parents`（GET/POST）、`/api/student/parents/{id}`（DELETE）、`/api/student/parents/{id}/reset-password`（POST）；家长端 `/api/parent/login|logout|me|change-password|overview|completed|study-notes|contests|groups`。
 
 ### 🎓 学生端与双模式登录（v0.4）
 - 登录页默认 **学生登录**，可切换到 **管理员登录**；`/admin/login` 直达管理员模式，`/student/login` 直达学生模式。管理员账号不能走学生端，学生会话也不能访问管理端 API。
 - 学生登录成功后**固定跳转学生中心**（`/student` 或 `/student/setup`），忽略管理端重定向带来的 `next` 参数（如 `/`），避免"从首页进登录页 → 切学生登录 → 又跳回管理员登录页"的死循环；切换登录 tab 时地址栏同步更新（`/student/login` 或 `/admin/login`），刷新不会回到另一种模式。
 - 未登录直接访问 `/student`、`/student/...` 会跳转到 `/student/login?next=...`（学生登录页），不会再跳到管理员登录页；学生端 API 未登录返回 401。
-- 学生账号**首次登录自动创建**：账号和密码默认都是洛谷用户名；管理员账号会被拒绝。首次登录强制修改密码并确认年级、班级，完成后才进入学生中心。
+- 学生账号**首次登录自动创建**：账号和密码默认都是洛谷用户名；管理员账号会被拒绝，与已有家长账号同名时不自动建号。首次登录强制修改密码并确认年级、班级，完成后才进入学生中心。
 - 学生中心三个栏目：**信息维护**（姓名/年级/班级/备注 + 修改密码）、**学习画像**（累计/本月/近30天/近180天完成数、0–8 档彩色难度分布、近 30 天每日完成趋势折线、算法标签、擅长与推荐方向）、**完成题目**（月历视图，按北京自然日展示每天完成的题目编号，可切换月份，题目可点击跳洛谷）。
 - 完成题目月历：每题后**默认显示**带颜色的难度标签，点「隐藏难度」可收起（再点「显示难度」恢复）；「隐藏难度」右侧新增「🔄 同步练习状态」按钮（调用 `POST /api/student/question-notes/sync`，主动按 uid 增量拉取自己的洛谷提交并刷新月历，无需等凌晨自动同步，30 秒冷却）；月历单元格背景色与日期数字取当天完成题目中**最高难度**的颜色，并展示 0–8 档难度图例（暂无评定灰 / 入门红 / 普及-橙 / 普及黄 / 普及+·提高-绿 / 提高青 / 提高+·省选-蓝 / 省选·NOI-紫 / NOI+·CTSC 深蓝）。家长端完成题目月历功能与之保持一致。
 - 完成题目口径：题号不以 U / T 开头且不属于比赛，AC 或满分，按「日期 + 题目」去重；难度来自本地题目表，本地缺失时打开月历会自动调用洛谷题目详情接口补全并写回（每月只尝试一次），仍取不到则显示「未知」。
@@ -493,7 +494,7 @@ DATABASE_URL=postgresql+asyncpg://user:password@host:5432/coach
 - 家长端（独立会话 `parent_session`）：`POST /api/parent/login`、`POST /api/parent/logout`、`GET /api/parent/me`、`POST /api/parent/change-password`、`GET /api/parent/overview`、`GET /api/parent/completed?month=`、`GET /api/parent/study-notes`、`GET /api/parent/contests`、`GET /api/parent/groups`、`GET /api/parent/activities`、`POST /api/parent/activities/{id}/leave`、`DELETE /api/parent/activities/{id}/leave`
 
 **学生端认证与学生中心**
-- `POST /api/student/login`（洛谷用户名，初始密码同用户名）、`POST /api/student/logout`、`GET /api/student/me`
+- `POST /api/user/login`（学生/家长统一登录，先学生后家长，返回 `role` 与对应会话 Cookie）、`POST /api/student/login`（兼容旧入口）、`POST /api/student/logout`、`GET /api/student/me`
 - `POST /api/student/setup`（首次登录：原密码、新密码、年级、班级）、`POST /api/student/change-password`
 - `GET/PUT /api/student/profile`（学习画像 / 信息维护）
 - `GET /api/student/completed?month=YYYY-MM`（月历式完成题目：每天的题目编号、难度、档位与颜色）

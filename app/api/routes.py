@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import async_session
@@ -31,6 +31,7 @@ from ..models import (
     LocalProblemTeam,
     Member,
     MonitorRule,
+    ParentAccount,
     Problem,
     ScoreSnapshot,
     Student,
@@ -549,6 +550,16 @@ async def reset_student_password(
     if account is None:
         from sqlalchemy.exc import IntegrityError
 
+        parent_same = await session.scalar(
+            select(ParentAccount.id).where(
+                func.lower(ParentAccount.username) == student.luogu_name.lower()
+            )
+        )
+        if parent_same:
+            raise HTTPException(
+                status_code=400,
+                detail=f"用户名 {student.luogu_name} 已被家长账号使用，请先处理重名",
+            )
         password_hash, salt = auth_service.hash_password(student.luogu_name)
         account = StudentAccount(
             student_id=student_id,

@@ -525,13 +525,8 @@ button.danger { background: var(--danger); }
 .login-submit:disabled { opacity: .7; cursor: not-allowed; transform: none; }
 .login-submit.loading svg { display: none; }
 .login-actions { display: flex; flex-direction: row; gap: 10px; margin-top: 4px; }
-.login-actions .login-submit { margin-top: 0; flex: 1; padding: 13px 8px; font-size: 13.5px; gap: 6px; white-space: nowrap; }
-.login-actions .login-submit svg { width: 15px; height: 15px; flex: 0 0 15px; }
-.login-submit-parent {
-  background: linear-gradient(100deg, #0d9488, #0891b2);
-  box-shadow: 0 8px 20px rgba(8,145,178,.22);
-}
-.login-submit-parent:hover { box-shadow: 0 12px 26px rgba(8,145,178,.30); }
+.login-actions .login-submit { margin-top: 0; flex: 1; padding: 13px 8px; font-size: 14.5px; gap: 6px; white-space: nowrap; }
+.login-actions .login-submit svg { width: 17px; height: 17px; flex: 0 0 17px; }
 .login-hint { margin: 12px 0 0; font-size: 12px; line-height: 1.7; color: #64748b; }
 .login-admin-link { text-align: center; }
 .login-admin-link a { color: var(--brand-ink, #2563eb); text-decoration: none; font-weight: 600; }

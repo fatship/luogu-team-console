@@ -22,6 +22,7 @@ from ..models import (
     ROLE_TEACHER,
     Admin,
     AdminSession,
+    ParentAccount,
     Student,
     StudentAccount,
     StudentSession,
@@ -206,6 +207,14 @@ async def ensure_student_account(
         )
         if account:
             return account
+
+    # 禁止学生账号与家长账号重名：若已有同名家长账号，不自动建学生账号，
+    # 由统一登录流程转去匹配家长账号。
+    parent_same = await session.scalar(
+        select(ParentAccount.id).where(func.lower(ParentAccount.username) == username.lower())
+    )
+    if parent_same:
+        return None
 
     password_hash, salt = hash_password(username)
     account = StudentAccount(

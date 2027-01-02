@@ -308,6 +308,90 @@ async def student_login(
     }
 
 
+# ---------- 学生 / 家长统一登录 ----------
+user_router = APIRouter(prefix="/api/user", tags=["user"])
+
+
+@user_router.post("/login")
+async def unified_user_login(
+    payload: StudentLoginIn,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+):
+    """统一登录：先匹配学生账号，再匹配家长账号，最后校验密码。
+
+    账号注册时已保证学生账号与家长账号互不重名；两类账号均不存在时提示「账号不存在」。
+    失败次数限制与错误提示沿用原学生 / 家长登录逻辑。
+    """
+    from .parent import COOKIE_NAME as PARENT_COOKIE
+
+    username = payload.username.strip()
+    key = f"{request.client.host if request.client else 'unknown'}:{username.lower()}"
+    _check_attempts(key)
+
+    if await auth_service.is_admin_username(session, username):
+        raise HTTPException(status_code=400, detail="管理员账号请使用管理员登录入口")
+
+    # 1) 学生账号（首次用洛谷用户名登录可自动建号；与家长账号重名时不自动建号）
+    account = await auth_service.get_student_account(session, username)
+    if account is None:
+        account = await auth_service.ensure_student_account(session, username)
+    if account is not None:
+        if not auth_service.verify_password(
+            payload.password, account.password_hash, account.salt
+        ):
+            _FAILED[key].append(time.time())
+            raise HTTPException(status_code=401, detail="账号或密码错误")
+        _FAILED.pop(key, None)
+        token = await auth_service.create_student_session(session, account.id)
+        response.set_cookie(
+            COOKIE_NAME,
+            token,
+            max_age=auth_service.SESSION_HOURS * 3600,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return {
+            "ok": True,
+            "role": "student",
+            "username": account.username,
+            "needs_setup": _needs_setup(account),
+            "message": "登录成功",
+        }
+
+    # 2) 家长账号
+    parent = await parent_service.get_parent_by_username(session, username)
+    if parent is not None:
+        if auth_service.verify_password(
+            payload.password, parent.password_hash, parent.salt
+        ):
+            _FAILED.pop(key, None)
+            token = await parent_service.create_session(session, parent.id)
+            response.set_cookie(
+                PARENT_COOKIE,
+                token,
+                max_age=parent_service.SESSION_HOURS * 3600,
+                httponly=True,
+                samesite="lax",
+                path="/",
+            )
+            return {
+                "ok": True,
+                "role": "parent",
+                "username": parent.username,
+                "needs_setup": False,
+                "message": f"欢迎，{parent.display_name or parent.username}",
+            }
+        _FAILED[key].append(time.time())
+        raise HTTPException(status_code=401, detail="家长账号或密码错误")
+
+    # 3) 两类账号均不存在
+    _FAILED[key].append(time.time())
+    raise HTTPException(status_code=401, detail="账号不存在")
+
+
 @router.post("/logout")
 async def student_logout(
     request: Request,
