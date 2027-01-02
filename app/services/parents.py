@@ -24,7 +24,7 @@ from ..models import (
     Team,
     utcnow,
 )
-from .auth import hash_password, verify_password
+from .auth import hash_password, is_parent_login_suspended, verify_password
 
 # 每个学生最多可开设的家长账号数量
 MAX_PARENTS_PER_STUDENT = 2
@@ -201,6 +201,12 @@ async def get_session_parent(
         expires = expires.astimezone(timezone.utc).replace(tzinfo=None)
     if expires < datetime.utcnow():
         await session.delete(sess)
+        await session.commit()
+        return None
+    if await is_parent_login_suspended(session, parent):
+        await session.execute(
+            delete(ParentSession).where(ParentSession.parent_id == parent.id)
+        )
         await session.commit()
         return None
     sess.last_seen_at = utcnow()

@@ -40,6 +40,7 @@ from ..services import algorithm_tree as algorithm_tree_service
 from ..services import awards as award_service
 from ..services import auth as auth_service
 from ..services import content_score as content_score_service
+from ..services import grade as grade_service
 from ..services import luogu_credentials as credential_service
 from ..services import luogu_contests as luogu_contest_service
 from ..services import parents as parent_service
@@ -292,6 +293,8 @@ async def student_login(
         raise HTTPException(status_code=401, detail="账号或密码错误")
 
     _FAILED.pop(key, None)
+    if await auth_service.is_student_login_suspended(session, account):
+        raise HTTPException(status_code=403, detail=auth_service.SUSPENDED_LOGIN_MESSAGE)
     token = await auth_service.create_student_session(session, account.id)
     response.set_cookie(
         COOKIE_NAME,
@@ -345,6 +348,10 @@ async def unified_user_login(
             _FAILED[key].append(time.time())
             raise HTTPException(status_code=401, detail="账号或密码错误")
         _FAILED.pop(key, None)
+        if await auth_service.is_student_login_suspended(session, account):
+            raise HTTPException(
+                status_code=403, detail=auth_service.SUSPENDED_LOGIN_MESSAGE
+            )
         token = await auth_service.create_student_session(session, account.id)
         response.set_cookie(
             COOKIE_NAME,
@@ -369,6 +376,10 @@ async def unified_user_login(
             payload.password, parent.password_hash, parent.salt
         ):
             _FAILED.pop(key, None)
+            if await auth_service.is_parent_login_suspended(session, parent):
+                raise HTTPException(
+                    status_code=403, detail=auth_service.SUSPENDED_LOGIN_MESSAGE
+                )
             token = await parent_service.create_session(session, parent.id)
             response.set_cookie(
                 PARENT_COOKIE,
@@ -451,7 +462,7 @@ async def student_setup(
     student = await _student_of(session, account)
     uid = await _uid_of(session, account)
     name = (payload.name or "").strip() or student.name
-    class_name = cls if cls.endswith("班") else cls + "班"
+    class_name = grade_service.canonical_class(cls if cls.endswith("班") else cls + "班")
     # 姓名/年级/班级属于"人"，同一 uid 的所有团队档案同步更新。
     students = (
         (await session.scalars(select(Student).where(Student.luogu_uid == uid))).all()
@@ -538,7 +549,7 @@ async def update_student_profile(
             s.grade = payload.grade
         if payload.class_name is not None:
             cls = payload.class_name.strip()
-            s.class_name = (
+            s.class_name = grade_service.canonical_class(
                 "待确定" if not cls or cls == "待确定"
                 else (cls if cls.endswith("班") else cls + "班")
             )

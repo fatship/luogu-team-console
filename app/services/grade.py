@@ -15,6 +15,12 @@ import re
 UNKNOWN = "待确定"
 GRADUATED = "毕业"
 
+# 学生端「确认班级」下拉菜单的标准值（student.html 的 #setupClass / #infoClass）
+CANONICAL_CLASSES = frozenset(
+    {f"{i}班" for i in range(1, 21)}
+    | {"英才1班", "英才2班", "创新1班", "创新2班"}
+)
+
 # 完整升级链（顺序即升级方向）
 GRADE_CHAIN = [
     "一年级", "二年级", "三年级", "四年级", "五年级", "六年级",
@@ -36,6 +42,44 @@ def _num_to_grade(ch: str) -> str:
     else:
         return UNKNOWN
     return GRADE_CHAIN[n - 1] if 1 <= n <= 6 else UNKNOWN
+
+
+def _cn_to_int(text: str) -> int | None:
+    """解析 1~20 的中文/阿拉伯数字写法；无法识别返回 None。"""
+    t = (text or "").strip()
+    if t.isdigit():
+        return int(t)
+    if t in _CN_NUM:
+        return _CN_NUM[t]
+    if t.startswith("十"):
+        rest = t[1:]
+        return 10 + (_CN_NUM[rest] if rest in _CN_NUM else 0) if (not rest or rest in _CN_NUM) else None
+    if "十" in t:
+        a, b = t.split("十", 1)
+        if a in _CN_NUM and (not b or b in _CN_NUM):
+            return _CN_NUM[a] * 10 + (_CN_NUM[b] if b else 0)
+    return None
+
+
+def canonical_class(text: str) -> str:
+    """归一化到学生确认班级下拉菜单的标准写法；无法识别则原样返回，不擅自丢弃。"""
+    t = re.sub(r"\s+", "", (text or "")).strip()
+    if not t or t == UNKNOWN:
+        return UNKNOWN
+    if t in CANONICAL_CLASSES:
+        return t
+    m = re.fullmatch(r"(英才|创新)([0-9一二三四五六七八九十]+)班", t)
+    if m:
+        n = _cn_to_int(m.group(2))
+        if n in (1, 2):
+            return f"{m.group(1)}{n}班"
+        return t
+    m = re.fullmatch(r"([0-9一二三四五六七八九十]+)班", t)
+    if m:
+        n = _cn_to_int(m.group(1))
+        if n is not None and 1 <= n <= 20:
+            return f"{n}班"
+    return t
 
 
 def normalize_grade(text: str) -> str:
@@ -120,7 +164,7 @@ def split_grade_class(text: str) -> tuple[str, str]:
         cleaned = re.sub(r"[\s()（）]+", "", rest)
         cls = (cleaned + "班") if re.fullmatch(r"[0-9一二三四五六七八九十]+", cleaned) else (cleaned or UNKNOWN)
 
-    return (grade or UNKNOWN, cls)
+    return (grade or UNKNOWN, canonical_class(cls))
 
 
 def upgrade_grade(grade: str) -> str | None:

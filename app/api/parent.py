@@ -34,6 +34,7 @@ from ..models import (
     ProblemCategoryLink,
     Submission,
 )
+from ..services import auth as auth_service
 from ..services import groups as group_service
 from ..services import luogu_credentials as credential_service
 from ..services import parents as parent_service
@@ -124,6 +125,8 @@ async def parent_login(
         raise HTTPException(status_code=401, detail="家长账号或密码错误")
 
     _FAILED.pop(key, None)
+    if await auth_service.is_parent_login_suspended(session, parent):
+        raise HTTPException(status_code=403, detail=auth_service.SUSPENDED_LOGIN_MESSAGE)
     token = await parent_service.create_session(session, parent.id)
     response.set_cookie(
         COOKIE_NAME,

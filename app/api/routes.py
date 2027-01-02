@@ -950,7 +950,9 @@ async def update_student(
         if member:
             member.graduated = graduated
     if body.class_name is not None:
-        student.class_name = body.class_name.strip() or Student.UNKNOWN_CLASS
+        student.class_name = grade_service.canonical_class(
+            body.class_name.strip() or Student.UNKNOWN_CLASS
+        )
     if body.notes is not None:
         student.notes = body.notes
     student.manual_edited = True

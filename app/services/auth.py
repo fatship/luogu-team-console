@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 SESSION_HOURS = 12
 ITERATIONS = 200_000
 
+# 退队学生及其家长账号暂停登录时的统一提示
+SUSPENDED_LOGIN_MESSAGE = "因长时间未参加训练，账号暂停，请联系指导教师恢复账号权限"
+
 
 def hash_password(password: str, salt: bytes | None = None) -> tuple[str, str]:
     salt = salt or secrets.token_bytes(16)
@@ -231,6 +234,36 @@ async def ensure_student_account(
     return account
 
 
+async def is_student_login_suspended(
+    session: AsyncSession, account: StudentAccount
+) -> bool:
+    """退队学生的学生/家长登录是否暂停。
+
+    以洛谷 uid 为准：只要该 uid 下还有任意在队学生档案就允许登录；
+    全部档案都已标记退队（left_team=True）时暂停登录，教师恢复在队后自动解封。
+    """
+    uid = int(getattr(account, "luogu_uid", 0) or 0)
+    if uid:
+        active = await session.scalar(
+            select(Student.id)
+            .where(Student.luogu_uid == uid, Student.left_team.is_(False))
+            .limit(1)
+        )
+        return active is None
+    student = await session.get(Student, account.student_id)
+    return student is None or bool(student.left_team)
+
+
+async def is_parent_login_suspended(
+    session: AsyncSession, parent: ParentAccount
+) -> bool:
+    """家长账号随绑定学生一并暂停（教师恢复学生后自动解封）。"""
+    account = await session.get(StudentAccount, parent.student_account_id)
+    if account is None:
+        return True
+    return await is_student_login_suspended(session, account)
+
+
 async def create_student_session(session: AsyncSession, account_id: int) -> str:
     token = secrets.token_urlsafe(32)
     session.add(
@@ -264,6 +297,14 @@ async def get_student_session_account(
         expires = expires.astimezone(timezone.utc).replace(tzinfo=None)
     if expires < datetime.utcnow():
         await session.delete(sess)
+        await session.commit()
+        return None
+    if await is_student_login_suspended(session, account):
+        # 退队后立刻让该学生所有设备下线；教师恢复在队后可重新登录
+        await session.execute(
+            text("DELETE FROM student_sessions WHERE account_id = :aid"),
+            {"aid": account.id},
+        )
         await session.commit()
         return None
     sess.last_seen_at = utcnow()
