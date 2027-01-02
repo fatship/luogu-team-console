@@ -84,6 +84,7 @@ function showTab(tab) {
   if (tab === "info") loadParentAccounts();
   if (tab === "completed") loadCompleted(CURRENT_MONTH);
   if (tab === "notes") loadNotes();
+  if (tab === "note-show") { if (!_notesData) loadNotes(); else renderShowNotes(); }
   if (tab === "apply" || tab === "awards") loadAwards();
   if (tab === "awards") loadContentScore();
   if (tab === "activities") loadStudentActivities(false);
@@ -1082,7 +1083,7 @@ function noteLangLabel(lang) {
   return hit ? hit[1] : (lang || "C++");
 }
 
-function noteCodeListHtml(codes, editable = false) {
+function noteCodeListHtml(codes, editable = false, openFirst = true) {
   const list = codes || [];
   if (!list.length) {
     return editable
@@ -1092,7 +1093,7 @@ function noteCodeListHtml(codes, editable = false) {
   return `<div class="note-code-list ${editable ? "editable" : "readonly"}">
     <div class="note-code-section-head">💻 代码版本（${list.length}）</div>
     ${list.map((c, idx) => `
-      <details class="note-code-item" ${idx === 0 ? "open" : ""}>
+      <details class="note-code-item" ${openFirst && idx === 0 ? "open" : ""}>
         <summary>
           <span class="note-code-ver">v${c.version_no}</span>
           <span class="note-code-lang">${esc(noteLangLabel(c.language))}</span>
@@ -1275,6 +1276,7 @@ async function loadNotes() {
   renderNoteTemplates();
   renderNoteCategories();
   renderNoteArchives();
+  renderShowNotes();
   if (_algTreeOpen) renderAlgTree();
 }
 
@@ -1574,12 +1576,83 @@ function renderNoteArchives() {
       </div>
       <div class="note-arc-note md-body">${a.note ? window.renderMarkdown(a.note) : '<span class="hint">（还没有写感受）</span>'}</div>
       <div class="note-arc-tags">${tags || '<span class="hint">未分类</span>'}</div>
-      ${noteCodeListHtml(a.codes)}
+      ${noteCodeListHtml(a.codes, false, false)}
     </div>`;
   }).join("");
   box.querySelectorAll("[data-tags]").forEach(b => b.addEventListener("click", () => openArchiveTagsModal(Number(b.dataset.tags))));
   box.querySelectorAll("[data-edit]").forEach(b => b.addEventListener("click", () => openNoteModal("edit", Number(b.dataset.edit))));
   box.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => deleteNoteArchive(Number(b.dataset.del))));
+}
+
+// ---------- 题目总结展示（阅读视图） ----------
+const SHOW_NOTES = { keyword: "", category: 0, sort: "updated" };
+
+function renderShowNotes() {
+  const box = $("#showNotesList");
+  if (!box) return;
+  const cats = _notesData?.categories || [];
+  const catById = Object.fromEntries(cats.map(c => [c.id, c]));
+  const archives = _notesData?.archives || [];
+
+  // 分类下拉（只重建选项，保留当前选择）
+  const sel = $("#showNotesCategory");
+  if (sel) {
+    const cur = String(SHOW_NOTES.category);
+    sel.innerHTML = '<option value="0">全部分类</option>' + cats.map(c =>
+      `<option value="${c.id}">${esc(c.icon || "📁")} ${esc(c.name)}</option>`).join("");
+    sel.value = cats.some(c => String(c.id) === cur) ? cur : "0";
+    SHOW_NOTES.category = Number(sel.value);
+  }
+  if ($("#showNotesSummary")) $("#showNotesSummary").textContent = `共 ${archives.length} 篇总结`;
+
+  const q = SHOW_NOTES.keyword.trim().toLowerCase();
+  let list = archives.filter(a => {
+    if (SHOW_NOTES.category && !(a.category_ids || []).includes(SHOW_NOTES.category)) return false;
+    if (!q) return true;
+    const hay = [
+      a.pid, a.title || "", a.note || "",
+      ...(a.codes || []).flatMap(c => [c.label || "", c.language || "", c.code || ""]),
+      ...(a.category_ids || []).map(cid => catById[cid]?.name || ""),
+    ].join(" ").toLowerCase();
+    return hay.includes(q);
+  });
+  const sortKey = SHOW_NOTES.sort;
+  list = list.slice().sort((a, b) => {
+    if (sortKey === "pid") return a.pid.localeCompare(b.pid, "en", { numeric: true });
+    const k = sortKey === "solved" ? "solved_at" : "updated_at";
+    return String(b[k] || "").localeCompare(String(a[k] || ""));
+  });
+  if ($("#showNotesCount")) $("#showNotesCount").textContent = `显示 ${list.length} / ${archives.length} 篇`;
+
+  if (!list.length) {
+    box.innerHTML = `<div class="hint" style="padding:28px;text-align:center">${
+      archives.length ? "没有符合条件的总结" : "还没有题目总结，先到「🗂️ 题目分类」添加题目并写下做题感受"
+    }</div>`;
+    return;
+  }
+  box.innerHTML = list.map(a => {
+    const tags = (a.category_ids || []).map(cid => catById[cid]).filter(Boolean).map(c =>
+      `<span class="note-tag" style="--chip:${esc(c.color)}">${esc(c.icon)} ${esc(c.name)}</span>`
+    ).join("");
+    const codes = a.codes || [];
+    return `<article class="show-note-card">
+      <div class="show-note-head">
+        <a class="show-note-pid" href="https://www.luogu.com.cn/problem/${encodeURIComponent(a.pid)}" target="_blank" rel="noopener">${esc(a.pid)}</a>
+        ${a.title ? `<span class="show-note-title">${esc(a.title)}</span>` : ""}
+        <span class="note-arc-badge" style="background:${esc(a.color || '#94a3b8')}">${esc(a.band || '未知')}</span>
+        <span class="show-note-time">整理于 ${esc(String(a.updated_at || a.solved_at || "").slice(0, 16).replace("T", " "))}</span>
+        <button class="mini" type="button" data-show-edit="${a.id}">✎ 编辑</button>
+      </div>
+      <div class="show-note-tags">${tags || '<span class="hint">未分类</span>'}</div>
+      <div class="show-note-body md-body">${a.note ? window.renderMarkdown(a.note) : '<div class="hint">（还没有写做题感受）</div>'}</div>
+      ${codes.length ? `<div class="show-note-codes">
+        <div class="show-note-codes-title">💻 代码版本（${codes.length}）</div>
+        ${noteCodeListHtml(codes, false, true)}
+      </div>` : ""}
+    </article>`;
+  }).join("");
+  box.querySelectorAll("[data-show-edit]").forEach(b =>
+    b.addEventListener("click", () => openNoteModal("edit", Number(b.dataset.showEdit))));
 }
 
 async function loadNotePickList() {
@@ -1655,7 +1728,8 @@ function noteCategoryOptions(cats, checkedIds = []) {
   const checked = new Set((checkedIds || []).map(Number));
   return cats.map(c => {
     const color = /^#[0-9a-fA-F]{3,8}$/.test(String(c.color || "")) ? c.color : "#3b82f6";
-    return `<label class="note-cat-check" style="--cat-color:${color}" title="${esc(c.name)}">
+    const key = esc(`${c.name || ""} ${c.icon || ""}`.toLowerCase());
+    return `<label class="note-cat-check" data-search="${key}" style="--cat-color:${color}" title="${esc(c.name)}">
       <input type="checkbox" class="note-cb-cat" value="${c.id}" ${checked.has(Number(c.id)) ? "checked" : ""} />
       <span class="note-cat-icon">${esc(c.icon)}</span>
       <span class="note-cat-name">${esc(c.name)}</span>
@@ -1663,13 +1737,39 @@ function noteCategoryOptions(cats, checkedIds = []) {
   }).join("");
 }
 
+function bindNoteCatFilter(inputSel, boxSel) {
+  const input = $(inputSel), box = $(boxSel);
+  if (!input || !box) return;
+  input.addEventListener("input", () => {
+    const q = input.value.trim().toLowerCase();
+    let shown = 0;
+    box.querySelectorAll(".note-cat-check").forEach(el => {
+      const hit = !q || (el.dataset.search || "").includes(q);
+      el.classList.toggle("filtered-out", !hit);
+      if (hit) shown++;
+    });
+    let empty = box.parentElement.querySelector(".note-cat-filter-empty");
+    if (!empty && !q && shown === 0) return;
+    if (!empty) {
+      empty = document.createElement("div");
+      empty.className = "note-cat-filter-empty";
+      box.parentNode.insertBefore(empty, box.nextSibling);
+    }
+    empty.textContent = q && shown === 0 ? "没有匹配的分类，可换关键词或新建分类" : "";
+    empty.classList.toggle("hidden", !(q && shown === 0));
+  });
+}
+
 function openNoteModal(mode, id) {
   _noteModalMode = mode;
   _noteEditId = id;
   $("#noteModalCancel").textContent = "取消";
   const cats = (_notesData?.categories || []).filter(c => c.name !== "未分类");
-  const catOptions = noteCategoryOptions(cats)
+  const catOptionsOf = (checked = []) => noteCategoryOptions(cats, checked)
     || '<div class="note-no-cat-warning">⚠️ 请先增加题目分类，再书写做题感受</div>';
+  const catFilterHtml = cats.length
+    ? '<input id="noteCatSearch" class="note-cat-filter" type="search" placeholder="搜索分类名称或图标…" />'
+    : "";
   const uncatHint = '<div class="hint note-uncat-hint">不选择分类将自动归入「未分类」；勾选任意分类后自动移除「未分类」。</div>';
   const feelLabel = '<label class="note-feel-label" for="noteText">✍️ 做题感受</label>';
   const feelEditor = (val = "") => noteFeelEditorHtml(val);
@@ -1680,7 +1780,7 @@ function openNoteModal(mode, id) {
     _notePickKeyword = "";
     _notePickPid = null;
     $("#noteModalTitle").textContent = "添加题目到分类";
-    $("#noteModalCard").classList.remove("note-modal-manage");
+    $("#noteModalCard").classList.remove("note-modal-manage", "note-modal-edit");
     $("#noteModalCard").classList.add("note-modal-wide");
     $("#noteModalBody").innerHTML = `
       <div class="note-add-layout">
@@ -1698,7 +1798,8 @@ function openNoteModal(mode, id) {
         </div>
         <div class="note-add-right">
           <label>算法标签 / 我的分类（可多选）</label>
-          <div class="note-cat-checks">${catOptions}</div>
+          ${catFilterHtml}
+          <div class="note-cat-checks" id="noteCatBox">${catOptionsOf()}</div>
           ${uncatHint}
           <div class="note-luogu-tags" id="noteLuoguTags"></div>
           ${feelLabel}
@@ -1726,22 +1827,30 @@ function openNoteModal(mode, id) {
   } else {
     const a = (_notesData?.archives || []).find(x => x.id === id);
     if (!a) return;
-    $("#noteModalTitle").textContent = `编辑归档 · ${esc(a.pid)}`;
-    $("#noteModalCard").classList.remove("note-modal-wide");
-    $("#noteModalCard").classList.remove("note-modal-manage");
+    $("#noteModalTitle").textContent = `编辑归档 · ${esc(a.pid)}${a.title ? ' · ' + esc(a.title) : ''}`;
+    $("#noteModalCard").classList.remove("note-modal-wide", "note-modal-manage");
+    $("#noteModalCard").classList.add("note-modal-edit");
     $("#noteModalBody").innerHTML = `
-      <div class="hint">题目：${esc(a.pid)}${a.title ? ' · ' + esc(a.title) : ''} · ${esc(a.band || '未知')}</div>
-      <label>归类到（可多选）</label>
-      <div class="note-cat-checks">${catOptions}</div>
-      ${uncatHint}
-      <div class="note-luogu-tags" id="noteLuoguTags"></div>
-      ${feelLabel}
-      ${feelEditor(esc(a.note))}
-      <div class="note-code-section">
-        ${noteCodeListHtml(a.codes, true)}
-        <div class="note-code-section-head">＋ 新增代码版本</div>
-        ${noteCodeFormHtml(true)}
+      <div class="note-edit-layout">
+        <div class="note-edit-left">
+          <div class="hint">题目：${esc(a.pid)} · ${esc(a.band || '未知')} · 做题感受支持 Markdown</div>
+          <label>归类到（可多选）</label>
+          ${catFilterHtml}
+          <div class="note-cat-checks" id="noteCatBox">${catOptionsOf(a.category_ids || [])}</div>
+          ${uncatHint}
+          <div class="note-luogu-tags" id="noteLuoguTags"></div>
+          ${feelLabel}
+          ${feelEditor(esc(a.note))}
+        </div>
+        <div class="note-edit-right">
+          <div class="note-code-section">
+            ${noteCodeListHtml(a.codes, true)}
+            <div class="note-code-section-head">＋ 新增代码版本</div>
+            ${noteCodeFormHtml(true)}
+          </div>
+        </div>
       </div>`;
+    bindNoteCatFilter("#noteCatSearch", "#noteCatBox");
     renderNotePickTags(((_notesData?.available || []).find(x => x.pid === a.pid)?.tags) || []);
     bindNoteCodeForm(a.id, async () => {
       await loadNotes();
@@ -1750,7 +1859,10 @@ function openNoteModal(mode, id) {
   }
   bindNoteFeelEditor();
   resetNoteCodeForm();
-  if (mode === "add") bindNoteCodeForm(null, null);
+  if (mode === "add") {
+    bindNoteCatFilter("#noteCatSearch", "#noteCatBox");
+    bindNoteCodeForm(null, null);
+  }
   $("#noteModal").classList.remove("hidden");
 }
 
@@ -1800,7 +1912,7 @@ async function openArchiveTagsModal(id) {
   }).join("") || '<div class="hint">还没有算法标签，请先点「一键添加所有分类」或「管理分类」新建。</div>';
 
   $("#noteModalTitle").textContent = `修改标签 · ${esc(a.pid)}`;
-  $("#noteModalCard").classList.remove("note-modal-wide");
+  $("#noteModalCard").classList.remove("note-modal-wide", "note-modal-edit");
   $("#noteModalCard").classList.add("note-modal-manage");
   $("#noteModalBody").innerHTML = `
     <div class="tag-edit-hint">未分类由系统自动维护：不选任何算法标签时自动打上「未分类」；勾选任意算法标签后自动移除「未分类」；取消全部标签后自动回到「未分类」。</div>
@@ -1884,7 +1996,7 @@ async function openManageCats() {
   </div></div>`;
 
   $("#noteModalTitle").textContent = "管理分类";
-  $("#noteModalCard").classList.remove("note-modal-wide");
+  $("#noteModalCard").classList.remove("note-modal-wide", "note-modal-edit");
   $("#noteModalCard").classList.add("note-modal-manage");
   $("#noteModalBody").innerHTML = html;
   $("#noteModal").classList.remove("hidden");
@@ -2015,6 +2127,9 @@ function bindNotes() {
   });
   $("#noteManageCats")?.addEventListener("click", openManageCats);
   $("#noteSearch")?.addEventListener("input", (e) => { _noteSearch = e.target.value; renderNoteArchives(); });
+  $("#showNotesKeyword")?.addEventListener("input", (e) => { SHOW_NOTES.keyword = e.target.value; renderShowNotes(); });
+  $("#showNotesCategory")?.addEventListener("change", (e) => { SHOW_NOTES.category = Number(e.target.value); renderShowNotes(); });
+  $("#showNotesSort")?.addEventListener("change", (e) => { SHOW_NOTES.sort = e.target.value; renderShowNotes(); });
   $("#noteModalCancel")?.addEventListener("click", () => {
     resetNoteCodeForm();
     $("#noteModal").classList.add("hidden");

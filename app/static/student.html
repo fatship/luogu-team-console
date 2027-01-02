@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>学生中心 · 洛谷多团队管理控制台</title>
-  <link rel="stylesheet" href="/assets/styles.css?v=85" />
+  <link rel="stylesheet" href="/assets/styles.css?v=86" />
 </head>
 <body class="student-body">
   <header class="topbar">
@@ -27,6 +27,7 @@
     <button class="nav-btn" data-tab="profile">🧠 学习画像</button>
     <button class="nav-btn" data-tab="completed">📅 完成题目</button>
     <button class="nav-btn" data-tab="notes">🗂️ 题目分类</button>
+    <button class="nav-btn" data-tab="note-show">📖 总结展示</button>
     <button class="nav-btn" data-tab="apply">📝 奖项申报</button>
     <button class="nav-btn" data-tab="awards">🏅 成果呈现</button>
     <button class="nav-btn" data-tab="activities">📋 活动签到</button>
@@ -228,6 +229,25 @@
       </section>
     </section>
 
+    <!-- 题目总结展示（阅读视图） -->
+    <section class="page hidden" id="tab-note-show">
+      <section class="panel">
+        <h2>📖 我的题目总结 <span class="hint-inline" id="showNotesSummary"></span></h2>
+        <div class="hint">集中阅读你写过的题目总结：完整 Markdown 做题感受与全部代码版本，可按分类、关键词筛选并按整理时间或题号排序。</div>
+        <div class="show-notes-toolbar">
+          <input id="showNotesKeyword" class="note-search" type="search" placeholder="搜索题号 / 标题 / 总结内容 / 代码备注…" />
+          <select id="showNotesCategory" class="show-notes-select"><option value="0">全部分类</option></select>
+          <select id="showNotesSort" class="show-notes-select">
+            <option value="updated">最近整理</option>
+            <option value="solved">最近完成</option>
+            <option value="pid">按题号</option>
+          </select>
+          <span class="hint-inline" id="showNotesCount"></span>
+        </div>
+        <div id="showNotesList" class="show-notes-list"></div>
+      </section>
+    </section>
+
     <!-- 添加/编辑题目归档弹窗 -->
     <div id="noteModal" class="modal hidden">
       <div class="modal-card" id="noteModalCard">
@@ -371,8 +391,8 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/assets/markdown.js?v=85"></script>
-  <script src="/assets/activity_calendar.js?v=85"></script>
-  <script src="/assets/student.js?v=85"></script>
+  <script src="/assets/markdown.js?v=86"></script>
+  <script src="/assets/activity_calendar.js?v=86"></script>
+  <script src="/assets/student.js?v=86"></script>
 </body>
 </html>

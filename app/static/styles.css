@@ -247,7 +247,8 @@ textarea { resize: vertical; min-height: 48px; }
 .modal.hidden { display: none; }
 .modal-card {
   background: var(--panel); border-radius: 12px; padding: 22px;
-  width: 380px; max-width: 92vw; box-shadow: 0 10px 40px rgba(0,0,0,.2);
+  width: 380px; max-width: 92vw; max-height: 92vh; overflow-y: auto;
+  box-shadow: 0 10px 40px rgba(0,0,0,.2);
   display: flex; flex-direction: column; gap: 8px;
 }
 .modal-card h3 { margin: 0 0 6px; font-size: 16px; }
@@ -1077,15 +1078,36 @@ button.danger { background: var(--danger); }
 .note-pick-pager { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0; font-size: 12px; color: var(--muted-foreground); }
 .note-picked-hint { margin: 6px 0 12px; font-size: 12px; color: #3b82f6; font-weight: 500; }
 
-/* 添加题目弹窗：左右两栏（左选题 / 右算法标签） */
-.modal-card.note-modal-wide { width: min(940px, 96vw); max-width: 96vw; max-height: 90vh; }
-.modal-card.note-modal-manage { width: min(860px, 96vw); max-width: 96vw; max-height: 88vh; overflow-y: auto; }
-.note-add-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
-.note-add-left, .note-add-right { display: flex; flex-direction: column; min-width: 0; }
-.note-add-left .note-pick-list { max-height: 340px; }
-.note-add-right .note-cat-checks { max-height: 244px; overflow-y: auto; align-content: start; padding-right: 4px; }
+/* 题目归档弹窗：加宽 + 内部滚动，避免内容超界 */
+.modal-card.note-modal-wide { width: min(1240px, 96vw); max-width: 96vw; max-height: 92vh; overflow-y: auto; }
+.modal-card.note-modal-edit { width: min(1080px, 96vw); max-width: 96vw; max-height: 92vh; overflow-y: auto; }
+.modal-card.note-modal-manage { width: min(960px, 96vw); max-width: 96vw; max-height: 88vh; overflow-y: auto; }
+.note-add-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 22px; align-items: start; }
+.note-add-left, .note-add-right, .note-edit-left, .note-edit-right { display: flex; flex-direction: column; min-width: 0; }
+.note-add-left .note-pick-list { max-height: 300px; }
+.note-add-right .note-cat-checks, .note-edit-left .note-cat-checks {
+  max-height: 148px; overflow-y: auto; align-content: start; padding-right: 4px;
+}
 .note-add-right .note-cat-checks .note-cat-check { background: var(--panel, #fff); }
 .note-add-right .note-textarea { min-height: 150px; }
+.note-add-right .note-feel-textarea { min-height: 140px; }
+.note-add-right .note-code-textarea { min-height: 110px; }
+
+/* 分类搜索过滤 */
+.note-cat-filter {
+  width: 100%; padding: 6px 10px; margin: 2px 0 6px;
+  border: 1px solid var(--line); border-radius: 7px; font-size: 12px;
+  background: var(--panel); color: var(--ink); box-sizing: border-box;
+}
+.note-cat-filter:focus { outline: none; border-color: var(--brand); }
+.note-cat-check.filtered-out { display: none; }
+.note-cat-filter-empty { font-size: 12px; color: var(--muted); padding: 4px 0 8px; }
+
+/* 编辑归档弹窗：左右两栏（左分类与感受 / 右多版本代码） */
+.note-edit-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.note-edit-left .note-feel-textarea { min-height: 190px; }
+.note-edit-right .note-code-list { max-height: 300px; overflow-y: auto; padding-right: 4px; }
+.note-edit-right .note-code-textarea { min-height: 160px; }
 /* 无分类红字提醒（与做题感受同栏同宽）+ 醒目的「做题感受」标题与书写区 */
 .note-no-cat-warning {
   padding: 8px 10px; border: 1px solid #fca5a5; border-radius: 8px;
@@ -1116,8 +1138,8 @@ button.danger { background: var(--danger); }
 .note-add-right .note-feel-textarea:focus {
   outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .18);
 }
-@media (max-width: 720px) {
-  .note-add-layout { grid-template-columns: 1fr; }
+@media (max-width: 820px) {
+  .note-add-layout, .note-edit-layout { grid-template-columns: 1fr; }
 }
 
 /* ---- Markdown 做题感受与安全渲染 ---- */
@@ -1230,6 +1252,36 @@ button.danger { background: var(--danger); }
   margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line);
   border-radius: 8px; background: #f8fafc; max-width: 680px;
 }
+
+/* ---- 学生端：题目总结展示（阅读视图） ---- */
+.show-notes-toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 12px 0 16px;
+}
+.show-notes-toolbar .note-search { flex: 1; min-width: 220px; }
+.show-notes-select {
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--ink); font-size: 13px;
+}
+.show-notes-list { display: flex; flex-direction: column; gap: 16px; }
+.show-note-card {
+  border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
+  background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.04);
+}
+.show-note-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 9px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--line);
+}
+.show-note-pid { font-size: 17px; font-weight: 800; color: var(--brand); text-decoration: none; }
+.show-note-pid:hover { text-decoration: underline; }
+.show-note-title { font-size: 15px; font-weight: 600; color: var(--ink); }
+.show-note-time { margin-left: auto; font-size: 12px; color: var(--muted); }
+.show-note-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.show-note-body {
+  margin: 10px 0 4px; padding: 12px 16px; border-radius: 8px;
+  background: #f8fafc; border: 1px solid var(--line); font-size: 14px; line-height: 1.8;
+}
+.show-note-codes { margin-top: 12px; }
+.show-note-codes-title { font-size: 13px; font-weight: 700; color: var(--ink); margin-bottom: 8px; }
 
 /* 系统设置：洛谷凭证绑定状态与管理员列表 */
 .bind-box {
