@@ -1070,6 +1070,199 @@ let _notePickPage = 1;
 let _notePickKeyword = "";
 let _notePickPid = null;      // 当前选中的题目 pid
 let _notePickTags = [];       // 当前选中题目的洛谷官方分类标签
+let _noteCodeEditingId = null; // 编辑模式下正在修改的代码版本 id
+
+const NOTE_CODE_LANGS = [
+  ["cpp", "C++"], ["c", "C"], ["python", "Python"], ["java", "Java"],
+  ["pascal", "Pascal"], ["rust", "Rust"], ["other", "其他"],
+];
+
+function noteLangLabel(lang) {
+  const hit = NOTE_CODE_LANGS.find(x => x[0] === lang);
+  return hit ? hit[1] : (lang || "C++");
+}
+
+function noteCodeListHtml(codes, editable = false) {
+  const list = codes || [];
+  if (!list.length) {
+    return editable
+      ? '<div class="hint note-code-empty">还没有保存代码版本，可在下方粘贴代码或「从文件导入」。</div>'
+      : "";
+  }
+  return `<div class="note-code-list ${editable ? "editable" : "readonly"}">
+    <div class="note-code-section-head">💻 代码版本（${list.length}）</div>
+    ${list.map((c, idx) => `
+      <details class="note-code-item" ${idx === 0 ? "open" : ""}>
+        <summary>
+          <span class="note-code-ver">v${c.version_no}</span>
+          <span class="note-code-lang">${esc(noteLangLabel(c.language))}</span>
+          ${c.label ? `<span class="note-code-label-text">${esc(c.label)}</span>` : ""}
+          ${editable ? `<span class="note-code-btns">
+            <button class="mini" type="button" data-code-edit="${c.id}">✎ 编辑</button>
+            <button class="mini danger" type="button" data-code-del="${c.id}">删除</button>
+          </span>` : ""}
+        </summary>
+        <pre class="note-code-pre"><code>${esc(c.code)}</code></pre>
+      </details>`).join("")}
+  </div>`;
+}
+
+function noteFeelEditorHtml(val = "") {
+  return `<div class="md-editor">
+    <div class="md-toolbar">
+      <button class="mini" type="button" data-md="bold" title="加粗">B</button>
+      <button class="mini" type="button" data-md="italic" title="斜体"><i>I</i></button>
+      <button class="mini" type="button" data-md="code" title="行内代码">&lt;/&gt;</button>
+      <button class="mini" type="button" data-md="fence" title="代码块">代码块</button>
+      <button class="mini" type="button" data-md="list" title="无序列表">列表</button>
+      <button class="mini" type="button" data-md="preview" title="切换 Markdown 预览">👁 预览</button>
+      <span class="hint-inline">支持 Markdown（加粗、行内代码、代码块、列表等）</span>
+    </div>
+    <textarea id="noteText" class="note-textarea note-feel-textarea" placeholder="请写下思路、卡点、易错处与收获…（支持 Markdown）">${val}</textarea>
+    <div id="noteMdPreview" class="md-body note-md-preview hidden"></div>
+  </div>`;
+}
+
+function bindNoteFeelEditor() {
+  const ta = $("#noteText");
+  if (!ta) return;
+  const preview = $("#noteMdPreview");
+  const wrapAround = (before, after = before, placeholder = "文字") => {
+    const a = ta.selectionStart, b = ta.selectionEnd;
+    const selected = ta.value.slice(a, b) || placeholder;
+    ta.value = ta.value.slice(0, a) + before + selected + after + ta.value.slice(b);
+    ta.focus();
+    ta.setSelectionRange(a + before.length, a + before.length + selected.length);
+  };
+  const insertLine = (prefix) => {
+    const a = ta.selectionStart;
+    const start = ta.value.lastIndexOf("\n", a - 1) + 1;
+    ta.value = ta.value.slice(0, start) + prefix + ta.value.slice(start);
+    ta.focus();
+    ta.setSelectionRange(a + prefix.length, a + prefix.length);
+  };
+  $$(".md-toolbar [data-md]").forEach(btn => btn.addEventListener("click", () => {
+    const kind = btn.dataset.md;
+    if (kind === "preview") {
+      const show = preview.classList.contains("hidden");
+      if (show) preview.innerHTML = window.renderMarkdown(ta.value) || '<span class="hint">（还没有内容）</span>';
+      preview.classList.toggle("hidden", !show);
+      btn.classList.toggle("active", show);
+      ta.classList.toggle("hidden", show);
+      return;
+    }
+    if (kind === "bold") wrapAround("**");
+    else if (kind === "italic") wrapAround("*");
+    else if (kind === "code") wrapAround("`");
+    else if (kind === "fence") wrapAround("```\n", "\n```", "在此粘贴代码或片段");
+    else if (kind === "list") insertLine("- ");
+    if (!preview.classList.contains("hidden")) {
+      preview.innerHTML = window.renderMarkdown(ta.value) || '<span class="hint">（还没有内容）</span>';
+    }
+  }));
+}
+
+function noteCodeFormHtml(withSubmit = true) {
+  const opts = NOTE_CODE_LANGS.map(([v, label]) =>
+    `<option value="${v}" ${v === "cpp" ? "selected" : ""}>${label}</option>`).join("");
+  return `<div class="note-code-form">
+    <div class="note-code-form-row">
+      <select id="codeLang" class="note-code-select">${opts}</select>
+      <input id="codeLabel" class="note-code-label" maxlength="60" placeholder="版本备注（如：前缀和优化 / 第一版暴力）" />
+      <input type="file" id="codeFile" class="hidden" accept=".cpp,.cc,.c,.h,.hpp,.py,.java,.pas,.txt,.md" />
+      <button class="mini" id="codeImportBtn" type="button">📂 从文件导入</button>
+    </div>
+    <textarea id="codeText" class="note-code-textarea" placeholder="粘贴代码，或点「从文件导入」选择本地代码文件…"></textarea>
+    <div class="note-code-form-actions">
+      ${withSubmit ? '<button class="mini primary" id="codeSubmitBtn" type="button">＋ 添加此版本</button>' : ""}
+      <button class="mini hidden" id="codeCancelEditBtn" type="button">取消编辑</button>
+      <span class="hint-inline" id="codeFormMsg"></span>
+    </div>
+  </div>`;
+}
+
+function resetNoteCodeForm() {
+  _noteCodeEditingId = null;
+  const lang = $("#codeLang"), label = $("#codeLabel"), text = $("#codeText");
+  if (lang) lang.value = "cpp";
+  if (label) label.value = "";
+  if (text) text.value = "";
+  const btn = $("#codeSubmitBtn");
+  if (btn) btn.textContent = "＋ 添加此版本";
+  $("#codeCancelEditBtn")?.classList.add("hidden");
+  if ($("#codeFormMsg")) $("#codeFormMsg").textContent = "";
+}
+
+function bindNoteCodeForm(archiveId, onChanged) {
+  $("#codeImportBtn")?.addEventListener("click", () => $("#codeFile")?.click());
+  $("#codeFile")?.addEventListener("change", (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    if (f.size > 400000) { toast("文件过大（最多约 20 万字符）"); e.target.value = ""; return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || "");
+      const ta = $("#codeText");
+      if (ta) ta.value = text;
+      if ($("#codeLabel") && !$("#codeLabel").value.trim()) {
+        $("#codeLabel").value = f.name.replace(/\.[^.]+$/, "").slice(0, 60);
+      }
+      const ext = (f.name.split(".").pop() || "").toLowerCase();
+      const map = { cpp: "cpp", cc: "cpp", c: "c", h: "cpp", hpp: "cpp", py: "python", java: "java", pas: "pascal", rs: "rust" };
+      if (map[ext] && $("#codeLang")) $("#codeLang").value = map[ext];
+      if ($("#codeFormMsg")) $("#codeFormMsg").textContent = `已导入 ${f.name}（${text.length} 字符），请核对后保存`;
+    };
+    reader.readAsText(f, "utf-8");
+    e.target.value = "";
+  });
+  if (!archiveId) return; // 添加模式：代码随归档一起提交
+
+  const payloadOf = () => ({
+    label: ($("#codeLabel")?.value || "").trim(),
+    language: $("#codeLang")?.value || "cpp",
+    code: ($("#codeText")?.value || "").trim(),
+  });
+
+  $("#codeSubmitBtn")?.addEventListener("click", async () => {
+    const payload = payloadOf();
+    if (!payload.code) { toast("请先粘贴代码或从文件导入"); return; }
+    if (payload.code.length > 200000) { toast("代码过长（最多 20 万字符）"); return; }
+    const editing = _noteCodeEditingId;
+    const url = editing
+      ? `/api/student/question-notes/archives/${archiveId}/codes/${editing}`
+      : `/api/student/question-notes/archives/${archiveId}/codes`;
+    const data = await api(url, { method: editing ? "PUT" : "POST", body: JSON.stringify(payload) });
+    if (!data.ok) { toast(data.detail || data.message || "保存失败"); return; }
+    toast(editing ? "代码版本已更新" : `已添加 v${data.version_no}`);
+    resetNoteCodeForm();
+    await onChanged();
+  });
+
+  $("#codeCancelEditBtn")?.addEventListener("click", resetNoteCodeForm);
+  $$("[data-code-edit]").forEach(b => b.addEventListener("click", () => {
+    const cid = Number(b.dataset.codeEdit);
+    const a = (_notesData?.archives || []).find(x => x.id === archiveId);
+    const c = (a?.codes || []).find(x => x.id === cid);
+    if (!c) return;
+    _noteCodeEditingId = cid;
+    $("#codeLang").value = c.language || "cpp";
+    $("#codeLabel").value = c.label || "";
+    $("#codeText").value = c.code || "";
+    $("#codeSubmitBtn").textContent = `💾 保存 v${c.version_no} 修改`;
+    $("#codeCancelEditBtn").classList.remove("hidden");
+    $("#codeFormMsg").textContent = `正在编辑 v${c.version_no}`;
+    $("#codeText").focus();
+  }));
+  $$("[data-code-del]").forEach(b => b.addEventListener("click", async () => {
+    const cid = Number(b.dataset.codeDel);
+    if (!confirm("确定删除这个代码版本吗？其余版本会保留，版本号不重排。")) return;
+    const data = await api(`/api/student/question-notes/archives/${archiveId}/codes/${cid}`, { method: "DELETE" });
+    if (!data.ok) { toast(data.detail || "删除失败"); return; }
+    toast("代码版本已删除");
+    resetNoteCodeForm();
+    await onChanged();
+  }));
+}
 
 async function loadNotes() {
   const [data, tree] = await Promise.all([
@@ -1379,8 +1572,9 @@ function renderNoteArchives() {
           <button class="mini danger" data-del="${a.id}" type="button">删除</button>
         </span>
       </div>
-      <div class="note-arc-note">${a.note ? esc(a.note) : '<span class="hint">（还没有写感受）</span>'}</div>
+      <div class="note-arc-note md-body">${a.note ? window.renderMarkdown(a.note) : '<span class="hint">（还没有写感受）</span>'}</div>
       <div class="note-arc-tags">${tags || '<span class="hint">未分类</span>'}</div>
+      ${noteCodeListHtml(a.codes)}
     </div>`;
   }).join("");
   box.querySelectorAll("[data-tags]").forEach(b => b.addEventListener("click", () => openArchiveTagsModal(Number(b.dataset.tags))));
@@ -1478,8 +1672,7 @@ function openNoteModal(mode, id) {
     || '<div class="note-no-cat-warning">⚠️ 请先增加题目分类，再书写做题感受</div>';
   const uncatHint = '<div class="hint note-uncat-hint">不选择分类将自动归入「未分类」；勾选任意分类后自动移除「未分类」。</div>';
   const feelLabel = '<label class="note-feel-label" for="noteText">✍️ 做题感受</label>';
-  const feelTextarea = (val = "") =>
-    `<textarea id="noteText" class="note-textarea note-feel-textarea" placeholder="请写下思路、卡点、易错处与收获…">${val}</textarea>`;
+  const feelEditor = (val = "") => noteFeelEditorHtml(val);
 
   if (mode === "add") {
     _notePickPrefix = "P";
@@ -1509,7 +1702,12 @@ function openNoteModal(mode, id) {
           ${uncatHint}
           <div class="note-luogu-tags" id="noteLuoguTags"></div>
           ${feelLabel}
-          ${feelTextarea()}
+          ${feelEditor()}
+          <div class="note-code-section">
+            <div class="note-code-section-head">💻 保存代码（可选）</div>
+            <div class="hint note-code-subhint">保存归档后可继续添加多个代码版本，支持粘贴或「从文件导入」。</div>
+            ${noteCodeFormHtml(false)}
+          </div>
         </div>
       </div>`;
     $$(".pick-tab").forEach(b => b.addEventListener("click", () => {
@@ -1538,9 +1736,21 @@ function openNoteModal(mode, id) {
       ${uncatHint}
       <div class="note-luogu-tags" id="noteLuoguTags"></div>
       ${feelLabel}
-      ${feelTextarea(esc(a.note))}`;
+      ${feelEditor(esc(a.note))}
+      <div class="note-code-section">
+        ${noteCodeListHtml(a.codes, true)}
+        <div class="note-code-section-head">＋ 新增代码版本</div>
+        ${noteCodeFormHtml(true)}
+      </div>`;
     renderNotePickTags(((_notesData?.available || []).find(x => x.pid === a.pid)?.tags) || []);
+    bindNoteCodeForm(a.id, async () => {
+      await loadNotes();
+      openNoteModal("edit", a.id);
+    });
   }
+  bindNoteFeelEditor();
+  resetNoteCodeForm();
+  if (mode === "add") bindNoteCodeForm(null, null);
   $("#noteModal").classList.remove("hidden");
 }
 
@@ -1551,8 +1761,16 @@ async function saveNoteModal() {
   if (_noteModalMode === "add") {
     const pid = _notePickPid;
     if (!pid) { toast("请先从列表中选择一道题目"); return; }
+    const code = ($("#codeText")?.value || "").trim();
+    if (code.length > 200000) { toast("代码过长（最多 20 万字符）"); return; }
     data = await api("/api/student/question-notes/archives", {
-      method: "POST", body: JSON.stringify({ pid, category_ids, note }),
+      method: "POST",
+      body: JSON.stringify({
+        pid, category_ids, note,
+        code,
+        code_language: $("#codeLang")?.value || "cpp",
+        code_label: ($("#codeLabel")?.value || "").trim(),
+      }),
     });
   } else {
     data = await api(`/api/student/question-notes/archives/${_noteEditId}`, {
@@ -1798,6 +2016,7 @@ function bindNotes() {
   $("#noteManageCats")?.addEventListener("click", openManageCats);
   $("#noteSearch")?.addEventListener("input", (e) => { _noteSearch = e.target.value; renderNoteArchives(); });
   $("#noteModalCancel")?.addEventListener("click", () => {
+    resetNoteCodeForm();
     $("#noteModal").classList.add("hidden");
     $("#noteModalSave").classList.remove("hidden");
   });

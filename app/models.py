@@ -595,6 +595,32 @@ class ProblemArchive(Base):
     )
 
 
+class ProblemArchiveCode(Base):
+    """学生归档题目的代码版本：同一道题可保存多个版本的代码。
+
+    按 archive_id 关联归档、按 luogu_uid 归属学生；version_no 在同一归档内递增。
+    """
+
+    __tablename__ = "problem_archive_codes"
+    __table_args__ = (
+        UniqueConstraint("archive_id", "version_no", name="uq_archive_code_version"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    archive_id: Mapped[int] = mapped_column(
+        ForeignKey("problem_archives.id", ondelete="CASCADE"), index=True
+    )
+    luogu_uid: Mapped[int] = mapped_column(index=True)
+    version_no: Mapped[int] = mapped_column(Integer, default=1)
+    label: Mapped[str] = mapped_column(String(60), default="")
+    language: Mapped[str] = mapped_column(String(20), default="cpp")
+    code: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow
+    )
+
+
 class ProblemCategoryLink(Base):
     """归档题目与分类的多对多关联：一道题可属于多个分类。"""
 

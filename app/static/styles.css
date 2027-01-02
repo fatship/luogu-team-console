@@ -1120,6 +1120,117 @@ button.danger { background: var(--danger); }
   .note-add-layout { grid-template-columns: 1fr; }
 }
 
+/* ---- Markdown 做题感受与安全渲染 ---- */
+.md-body { font-size: 13px; line-height: 1.7; word-break: break-word; }
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+.md-body p { margin: 0 0 8px; }
+.md-body .md-h { margin: 10px 0 6px; font-size: 14px; font-weight: 700; color: var(--ink); }
+.md-body .md-hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.md-body .md-list { margin: 6px 0; padding-left: 20px; }
+.md-body .md-list li { margin: 2px 0; }
+.md-body .md-quote {
+  margin: 8px 0; padding: 6px 10px; border-left: 3px solid #93c5fd;
+  background: #f8fbff; color: #334155; border-radius: 0 6px 6px 0;
+}
+.md-body .md-inline-code {
+  padding: 1px 5px; border-radius: 4px; background: #eff6ff; color: #1e40af;
+  font-family: Consolas, "Courier New", monospace; font-size: 12px;
+}
+.md-body .md-code {
+  margin: 8px 0; padding: 10px 12px; border-radius: 8px; overflow-x: auto;
+  background: #0f172a; color: #e2e8f0; font-size: 12px; line-height: 1.55;
+  font-family: Consolas, "Courier New", monospace; position: relative;
+}
+.md-body .md-code[data-lang]:not([data-lang="text"])::before {
+  content: attr(data-lang); display: block; margin-bottom: 6px;
+  font-size: 10px; letter-spacing: .4px; color: #93c5fd; text-transform: uppercase;
+}
+.md-body a { color: var(--brand); text-decoration: underline; }
+.note-arc-note.md-body { white-space: normal; }
+.md-editor { display: flex; flex-direction: column; min-width: 0; }
+.md-toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin: 0 0 6px;
+  padding: 5px 7px; border: 1px solid #bfdbfe; border-bottom: 0;
+  border-radius: 8px 8px 0 0; background: #eff6ff;
+}
+.md-toolbar .mini { padding: 2px 8px; font-size: 12px; }
+.md-toolbar .mini.active { background: var(--brand); color: #fff; }
+.md-toolbar .hint-inline { margin-left: auto; font-size: 11px; color: #64748b; }
+.md-toolbar + .note-textarea { border-radius: 0 0 10px 10px; }
+.note-md-preview {
+  min-height: 150px; max-height: 320px; overflow-y: auto; padding: 12px 14px;
+  border: 2px solid #93c5fd; border-radius: 0 0 10px 10px; background: #f8fbff;
+}
+
+/* ---- 多版本代码 ---- */
+.note-code-section {
+  margin-top: 20px; padding-top: 12px; border-top: 1px dashed var(--line);
+}
+.note-code-section-head {
+  font-size: 13px; font-weight: 700; color: var(--ink); margin: 0 0 6px;
+}
+.note-code-subhint { font-size: 11px; margin-bottom: 8px; }
+.note-code-empty { font-size: 12px; margin: 6px 0 12px; }
+.note-code-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 14px; }
+.note-code-item {
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden;
+}
+.note-code-item summary {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; cursor: pointer;
+  padding: 7px 10px; font-size: 12px; list-style: none; background: #f8fafc;
+}
+.note-code-item summary::-webkit-details-marker { display: none; }
+.note-code-item summary:hover { background: #eff6ff; }
+.note-code-ver {
+  padding: 1px 7px; border-radius: 999px; background: #dbeafe; color: #1e40af; font-weight: 700;
+}
+.note-code-lang { padding: 1px 6px; border-radius: 4px; background: #e2e8f0; color: #334155; }
+.note-code-label-text { color: var(--ink); font-weight: 600; }
+.note-code-btns { margin-left: auto; display: flex; gap: 5px; }
+.note-code-btns .mini { padding: 2px 7px; font-size: 11px; }
+.note-code-pre {
+  margin: 0; padding: 11px 12px; max-height: 360px; overflow: auto;
+  background: #0f172a; color: #e2e8f0; font-size: 12px; line-height: 1.55;
+  font-family: Consolas, "Courier New", monospace; white-space: pre; tab-size: 4;
+}
+.note-code-form {
+  display: flex; flex-direction: column; gap: 7px; padding: 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: #f8fafc;
+}
+.note-code-form-row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+.note-code-select, .note-code-label {
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--ink); font-size: 12px;
+}
+.note-code-select { width: 100px; flex: none; }
+.note-code-label { flex: 1; min-width: 150px; }
+.note-code-textarea {
+  width: 100%; min-height: 150px; padding: 9px 10px; resize: vertical;
+  border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #0f172a;
+  font-family: Consolas, "Courier New", monospace; font-size: 12px; line-height: 1.55;
+  tab-size: 4;
+}
+.note-code-textarea:focus { outline: none; border-color: var(--brand); }
+.note-code-form-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.note-code-form-actions .hint-inline { font-size: 11px; color: var(--muted); }
+
+/* 家长端整理明细展开 */
+.note-detail summary { cursor: pointer; list-style: none; }
+.note-detail summary::-webkit-details-marker { display: none; }
+.note-snippet {
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; color: var(--ink);
+}
+.note-code-count {
+  display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
+  background: #dbeafe; color: #1e40af; font-size: 11px; font-weight: 600;
+}
+.note-detail-body {
+  margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: #f8fafc; max-width: 680px;
+}
+
 /* 系统设置：洛谷凭证绑定状态与管理员列表 */
 .bind-box {
   display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center;

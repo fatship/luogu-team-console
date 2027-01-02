@@ -15,7 +15,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import async_session
@@ -28,6 +28,7 @@ from ..models import (
     Member,
     Problem,
     ProblemArchive,
+    ProblemArchiveCode,
     ProblemCategory,
     ProblemCategoryLink,
     ParentAccount,
@@ -1116,12 +1117,50 @@ class ArchiveIn(BaseModel):
     pid: str = Field(min_length=1, max_length=30)
     category_ids: list[int] = []
     note: str = ""
+    code: str = ""
+    code_language: str = "cpp"
+    code_label: str = ""
 
 
 class ArchiveUpdateIn(BaseModel):
     """编辑归档：题目不可改，只更新分类与感受。"""
     category_ids: list[int] = []
     note: str = ""
+
+
+class ArchiveCodeIn(BaseModel):
+    """新增或修改归档代码版本。"""
+    label: str = ""
+    language: str = "cpp"
+    code: str = ""
+
+
+async def _codes_by_archive(
+    session: AsyncSession, archive_ids: list[int]
+) -> dict[int, list[dict]]:
+    """批量取归档的代码版本，按版本号倒序（最新版本在前）。"""
+    if not archive_ids:
+        return {}
+    rows = (
+        await session.scalars(
+            select(ProblemArchiveCode)
+            .where(ProblemArchiveCode.archive_id.in_(archive_ids))
+            .order_by(ProblemArchiveCode.version_no.desc(), ProblemArchiveCode.id.desc())
+        )
+    ).all()
+    by_archive: dict[int, list[dict]] = defaultdict(list)
+    for c in rows:
+        by_archive[int(c.archive_id)].append({
+            "id": c.id,
+            "archive_id": c.archive_id,
+            "version_no": c.version_no,
+            "label": c.label or "",
+            "language": c.language or "cpp",
+            "code": c.code or "",
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+            "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+        })
+    return by_archive
 
 
 async def _available_problems(
@@ -1243,6 +1282,7 @@ async def _archives_with_categories(
     by_archive: dict[int, list[int]] = defaultdict(list)
     for aid, cid in links:
         by_archive[aid].append(cid)
+    codes_by_archive = await _codes_by_archive(session, [a.id for a in rows])
     return [
         {
             "id": a.id,
@@ -1253,6 +1293,7 @@ async def _archives_with_categories(
             "color": profile_service.difficulty_color(a.difficulty),
             "note": a.note,
             "category_ids": by_archive.get(a.id, []),
+            "codes": codes_by_archive.get(a.id, []),
             "solved_at": a.solved_at.isoformat() if a.solved_at else None,
             "updated_at": a.updated_at.isoformat() if a.updated_at else None,
         }
@@ -1864,6 +1905,16 @@ async def create_archive(
     session.add(a)
     await session.flush()
     await _sync_archive_links(session, a.id, uid, payload.category_ids)
+    code_text = (payload.code or "").strip()
+    if code_text:
+        session.add(ProblemArchiveCode(
+            archive_id=a.id,
+            luogu_uid=uid,
+            version_no=1,
+            label=(payload.code_label or "").strip()[:60],
+            language=(payload.code_language or "cpp").strip()[:20],
+            code=code_text,
+        ))
     await session.commit()
     return {"ok": True, "id": a.id}
 
@@ -1908,7 +1959,121 @@ async def delete_archive(
     )).all()
     for l in links:
         await session.delete(l)
+    codes = (await session.scalars(
+        select(ProblemArchiveCode).where(ProblemArchiveCode.archive_id == aid)
+    )).all()
+    for c in codes:
+        await session.delete(c)
     await session.delete(a)
+    await session.commit()
+    return {"ok": True}
+
+
+async def _my_archive(session: AsyncSession, aid: int, uid: int) -> ProblemArchive:
+    a = await session.scalar(
+        select(ProblemArchive).where(
+            ProblemArchive.id == aid, ProblemArchive.luogu_uid == uid
+        )
+    )
+    if a is None:
+        raise HTTPException(status_code=404, detail="归档不存在")
+    return a
+
+
+@router.get("/question-notes/archives/{aid}/codes")
+async def list_archive_codes(
+    aid: int,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """列出某归档题目的全部代码版本（最新版本在前）。"""
+    uid = await _uid_of(session, account)
+    await _my_archive(session, aid, uid)
+    items = (await _codes_by_archive(session, [aid])).get(aid, [])
+    return {"ok": True, "items": items}
+
+
+@router.post("/question-notes/archives/{aid}/codes")
+async def add_archive_code(
+    aid: int,
+    payload: ArchiveCodeIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """为该归档题目新增一个代码版本，版本号自动递增。"""
+    uid = await _uid_of(session, account)
+    await _my_archive(session, aid, uid)
+    code_text = (payload.code or "").strip()
+    if not code_text:
+        raise HTTPException(status_code=400, detail="代码不能为空")
+    if len(code_text) > 200000:
+        raise HTTPException(status_code=400, detail="代码过长（最多 20 万字符）")
+    max_no = await session.scalar(
+        select(func.max(ProblemArchiveCode.version_no)).where(
+            ProblemArchiveCode.archive_id == aid
+        )
+    ) or 0
+    row = ProblemArchiveCode(
+        archive_id=aid,
+        luogu_uid=uid,
+        version_no=int(max_no) + 1,
+        label=(payload.label or "").strip()[:60],
+        language=(payload.language or "cpp").strip()[:20],
+        code=code_text,
+    )
+    session.add(row)
+    await session.commit()
+    return {"ok": True, "id": row.id, "version_no": row.version_no}
+
+
+@router.put("/question-notes/archives/{aid}/codes/{cid}")
+async def update_archive_code(
+    aid: int,
+    cid: int,
+    payload: ArchiveCodeIn,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """修改某个代码版本的备注、语言或代码内容。"""
+    uid = await _uid_of(session, account)
+    await _my_archive(session, aid, uid)
+    row = await session.scalar(
+        select(ProblemArchiveCode).where(
+            ProblemArchiveCode.id == cid, ProblemArchiveCode.archive_id == aid
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="代码版本不存在")
+    code_text = (payload.code or "").strip()
+    if not code_text:
+        raise HTTPException(status_code=400, detail="代码不能为空")
+    if len(code_text) > 200000:
+        raise HTTPException(status_code=400, detail="代码过长（最多 20 万字符）")
+    row.label = (payload.label or "").strip()[:60]
+    row.language = (payload.language or "cpp").strip()[:20]
+    row.code = code_text
+    await session.commit()
+    return {"ok": True}
+
+
+@router.delete("/question-notes/archives/{aid}/codes/{cid}")
+async def delete_archive_code(
+    aid: int,
+    cid: int,
+    account: StudentAccount = Depends(current_account),
+    session: AsyncSession = Depends(get_session),
+):
+    """删除某个代码版本（版本号不重排，保留历史编号）。"""
+    uid = await _uid_of(session, account)
+    await _my_archive(session, aid, uid)
+    row = await session.scalar(
+        select(ProblemArchiveCode).where(
+            ProblemArchiveCode.id == cid, ProblemArchiveCode.archive_id == aid
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="代码版本不存在")
+    await session.delete(row)
     await session.commit()
     return {"ok": True}
 

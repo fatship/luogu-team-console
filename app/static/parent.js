@@ -357,6 +357,24 @@ const QUALITY_TAG = {
   good: "ok", note_only: "info", category_only: "warning", minimal: "danger", unarchived: "muted",
 };
 
+function parentCodeListHtml(codes) {
+  const list = codes || [];
+  if (!list.length) return "";
+  return `<div class="note-code-list readonly">
+    <div class="note-code-section-head">💻 代码版本（${list.length}）</div>
+    ${list.map((c, idx) => `
+      <details class="note-code-item" ${idx === 0 ? "open" : ""}>
+        <summary>
+          <span class="note-code-ver">v${c.version_no}</span>
+          <span class="note-code-lang">${esc(c.language || "cpp")}</span>
+          ${c.label ? `<span class="note-code-label-text">${esc(c.label)}</span>` : ""}
+          <span class="hint-inline">${esc(fmtDate(c.created_at))}</span>
+        </summary>
+        <pre class="note-code-pre"><code>${esc(c.code)}</code></pre>
+      </details>`).join("")}
+  </div>`;
+}
+
 function renderNotesTable() {
   const data = NOTES_DATA;
   if (!data) return;
@@ -378,7 +396,16 @@ function renderNotesTable() {
       <td>${esc(fmtDate(it.solved_at))}</td>
       <td><span class="tag ${QUALITY_TAG[it.quality] || "muted"}">${esc(it.quality_label)}</span></td>
       <td>${(it.categories || []).map(c => `<span class="cat-pill" style="background:${esc((data.category_stats || []).find(x => x.name === c)?.color || "#64748b")}">${esc(c)}</span>`).join("") || "—"}</td>
-      <td>${it.note ? `<div class="note-snippet" title="${esc(it.note)}">${esc(it.note)}</div>` : `<span class="hint">尚未写反思</span>`}</td>
+      <td>${(it.note || (it.codes || []).length) ? `<details class="note-detail">
+        <summary>
+          ${it.note ? `<div class="note-snippet">${esc(window.plainPreview(it.note, 90))}</div>` : '<span class="hint">尚未写反思</span>'}
+          ${(it.codes || []).length ? `<span class="note-code-count">💻 ${it.codes.length} 个版本</span>` : ""}
+        </summary>
+        <div class="note-detail-body">
+          ${it.note ? `<div class="md-body">${window.renderMarkdown(it.note)}</div>` : ""}
+          ${parentCodeListHtml(it.codes)}
+        </div>
+      </details>` : `<span class="hint">尚未写反思</span>`}</td>
     </tr>`).join("") || `<tr><td colspan="7" class="hint">没有符合条件的题目。</td></tr>`;
 }
 

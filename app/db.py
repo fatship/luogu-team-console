@@ -588,6 +588,8 @@ _MIGRATIONS: list[tuple[str, Callable[[Connection], None]]] = [
     # v0.20.0：活动月历、家长请假 30 分钟截止、按开始时间自动签到、矩阵统计区间
     # 全部复用既有字段与时间计算，无表结构变更。
     ("v0.20.0", lambda c: None),
+    # v0.20.1：归档题目多版本代码表 problem_archive_codes，由 create_all 自动建表。
+    ("v0.20.1", lambda c: None),
 ]
 
 

@@ -29,6 +29,7 @@ from ..models import (
     ParentAccount,
     Problem,
     ProblemArchive,
+    ProblemArchiveCode,
     ProblemCategory,
     ProblemCategoryLink,
     Submission,
@@ -838,6 +839,28 @@ async def parent_study_notes(
         if c is not None:
             cats_by_archive[aid].append(c)
 
+    # 3) 代码版本（只读，最新版本在前）
+    codes_by_archive: dict[int, list[dict]] = defaultdict(list)
+    if archives:
+        code_rows = (
+            await session.scalars(
+                select(ProblemArchiveCode)
+                .where(ProblemArchiveCode.archive_id.in_([a.id for a in archives]))
+                .order_by(
+                    ProblemArchiveCode.version_no.desc(), ProblemArchiveCode.id.desc()
+                )
+            )
+        ).all()
+        for c in code_rows:
+            codes_by_archive[int(c.archive_id)].append({
+                "id": c.id,
+                "version_no": c.version_no,
+                "label": c.label or "",
+                "language": c.language or "cpp",
+                "code": c.code or "",
+                "created_at": c.created_at.isoformat() if c.created_at else None,
+            })
+
     items: list[dict] = []
     quality_counts: dict[str, int] = defaultdict(int)
     category_usage: dict[int, int] = defaultdict(int)
@@ -870,6 +893,7 @@ async def parent_study_notes(
             "archived_at": a.updated_at.isoformat() if a else None,
             "note": note,
             "categories": cat_names,
+            "codes": codes_by_archive.get(a.id, []) if a else [],
             "quality": quality,
             "quality_label": _QUALITY_LABELS.get(quality, "待整理"),
             "quality_hint": quality_hint,
